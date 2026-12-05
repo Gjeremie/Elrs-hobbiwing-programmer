@@ -35,6 +35,7 @@
 #include "devLED.h"
 #include "devRXLUA.h"
 #include "devServoOutput.h"
+#include "devHwEsc.h"
 #include "devWIFI.h"
 #include "RXEndpoint.h"
 #include "RXOTAConnector.h"
@@ -87,6 +88,7 @@ device_affinity_t ui_devices[] = {
   {&Button_device, 0},
   {&AnalogVbat_device, 0},
   {&ServoOut_device, 1},
+  {&HwEsc_device, 1}, // after ServoOut_device: borrows its output pin
   {&Baro_device, 0}, // must come after AnalogVbat_device to slow updates
 #if defined(PLATFORM_ESP32) && !defined(PLATFORM_ESP32_C3)
   {&VTxSPI_device, 0},

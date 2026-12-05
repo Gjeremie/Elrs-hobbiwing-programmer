@@ -15,6 +15,7 @@ private:
     void loadMappingChannelFields();
     void luaparamMappingChannelOut(propertiesCommon *item, uint8_t arg);
     void luaparamSetFailsafe(propertiesCommon *item, uint8_t arg);
+    void luaparamHwEscCommand(propertiesCommon *item, uint8_t arg);
 };
 
 #endif //RX_ENDPOINT_H

@@ -6,6 +6,8 @@
 #include "config.h"
 #include "deferred.h"
 #include "devServoOutput.h"
+#include "devHwEsc.h"
+#include "HwEscProtocol.h"
 #include "helpers.h"
 #include "rxtx_intf.h"
 #include "logging.h"
@@ -228,6 +230,143 @@ static commandParameter luaBindMode = {
     lcsIdle, // step
     STR_EMPTYSPACE
 };
+
+
+//---------------------------- Hobbywing ESC -----------------------------
+
+static folderParameter luaHwEscFolder = {
+    {"Hobbywing ESC", CRSF_FOLDER},
+};
+
+static char hwEscOutputs[4 + PWM_MAX_CHANNELS * 3] = "Off";
+
+static selectionParameter luaHwEscOutput = {
+    {"ESC Output", CRSF_TEXT_SELECTION},
+    0, // value
+    hwEscOutputs,
+    STR_EMPTYSPACE
+};
+
+static commandParameter luaHwEscRead = {
+    {"Read ESC", CRSF_COMMAND},
+    lcsIdle, // step
+    STR_EMPTYSPACE
+};
+
+static commandParameter luaHwEscWrite = {
+    {"Write to ESC", CRSF_COMMAND},
+    lcsIdle, // step
+    STR_EMPTYSPACE
+};
+
+#define HWESC_SEL(var, name, opts, units) \
+    static selectionParameter var = {{name, CRSF_TEXT_SELECTION}, 0, opts, units};
+#define HWESC_NUM(var, name, mn, mx, units) \
+    static int8Parameter var = {{name, CRSF_UINT8}, {{(uint8_t)(mn), (uint8_t)(mn), (uint8_t)(mx)}}, units};
+
+HWESC_SEL(luaHwRunMode, "Running Mode", "Fwd/Br;Fwd/Rev/Br;Fwd/Rev", STR_EMPTYSPACE)
+HWESC_SEL(luaHwMaxFwd, "Max Forward", "30;32;34;36;38;40;42;44;46;48;50;53;56;59;62;65;68;71;74;77;80;85;90;95;100", "%")
+HWESC_SEL(luaHwMaxRev, "Max Reverse", "25;50;75;100", "%")
+HWESC_SEL(luaHwCutoff, "Cutoff", "Off;Auto;4.0;4.1;4.2;4.3;4.4;4.5;4.6;4.7;4.8;4.9;5.0;5.1;5.2;5.3;5.4;5.5;5.6;5.7;5.8;5.9;6.0;6.1;6.2;6.3;6.4;6.5;6.6;6.7;6.8;6.9;7.0;7.1;7.2;7.3;7.4", "V")
+HWESC_SEL(luaHwThermal, "Thermal Prot", "Off;105C;125C", STR_EMPTYSPACE)
+HWESC_SEL(luaHwBec, "BEC Voltage", "6.0V;7.4V", STR_EMPTYSPACE)
+HWESC_SEL(luaHwRotation, "Motor Rotation", "CCW;CW", STR_EMPTYSPACE)
+HWESC_NUM(luaHwThrRate, "Throttle Rate", 1, 30, STR_EMPTYSPACE)
+HWESC_NUM(luaHwNeutral, "Neutral Range", 3, 10, "%")
+HWESC_NUM(luaHwInitForce, "Initial Force", 1, 15, "%")
+HWESC_NUM(luaHwCoast, "Coast", 0, 15, "%")
+HWESC_SEL(luaHwPwm, "Drive Freq", "1K;2K;4K;8K;12K;16K;24K;32K;Custom", "Hz")
+HWESC_NUM(luaHwSoftVal, "Soften Value", 0, 30, "deg")
+HWESC_SEL(luaHwSoftRange, "Soften Range", "0;10;20;25;30;35;40;45;50;55;60;65;70;75", "%")
+HWESC_NUM(luaHwDragBrake, "Drag Brake", 0, 100, "%")
+HWESC_NUM(luaHwMaxBrake, "Max Brake", 0, 100, "%")
+HWESC_NUM(luaHwBrakeRate, "Brake Rate", 1, 20, STR_EMPTYSPACE)
+HWESC_SEL(luaHwBrakeFreq, "Brake Freq", "1K;2K;3K;4K;6K;8K;12K;16K;Custom", "Hz")
+HWESC_NUM(luaHwBoost, "Boost Timing", 0, 56, "deg")
+HWESC_SEL(luaHwBoostAct, "Boost Activ.", "RPM;Auto", STR_EMPTYSPACE)
+HWESC_NUM(luaHwBoostStart, "Boost Start", 1, 70, "x500rpm")
+HWESC_NUM(luaHwBoostEnd, "Boost End", 6, 120, "x500rpm")
+HWESC_NUM(luaHwTurbo, "Turbo Timing", 0, 56, "deg")
+HWESC_SEL(luaHwTurboDelay, "Turbo Delay", "Instant;0.02;0.05;0.1;0.15;0.2;0.25;0.3;0.4;0.5;0.7;1.0", "s")
+HWESC_SEL(luaHwTurboUp, "Turbo Ramp Up", "3;6;9;12;15;18;21;24;27;30;Instant", "deg/.1s")
+HWESC_SEL(luaHwTurboDown, "Turbo Ramp Dn", "3;6;9;12;15;18;21;24;27;30;Instant", "deg/.1s")
+
+struct HwEscLuaField
+{
+    propertiesCommon *param;
+    bool selection;
+    int8_t shift; // shown = raw + shift (numbers only)
+};
+
+// Same order as HwEsc::Setting
+static const HwEscLuaField hwEscFields[HwEsc::S_COUNT] = {
+    {&luaHwRunMode.common, true, 0},
+    {&luaHwMaxFwd.common, true, 0},
+    {&luaHwMaxRev.common, true, 0},
+    {&luaHwCutoff.common, true, 0},
+    {&luaHwThermal.common, true, 0},
+    {&luaHwBec.common, true, 0},
+    {&luaHwRotation.common, true, 0},
+    {&luaHwThrRate.common, false, 0},
+    {&luaHwNeutral.common, false, 3},
+    {&luaHwInitForce.common, false, 1},
+    {&luaHwCoast.common, false, 0},
+    {&luaHwPwm.common, true, 0},
+    {&luaHwSoftVal.common, false, 0},
+    {&luaHwSoftRange.common, true, 0},
+    {&luaHwDragBrake.common, false, 0},
+    {&luaHwMaxBrake.common, false, 0},
+    {&luaHwBrakeRate.common, false, 0},
+    {&luaHwBrakeFreq.common, true, 0},
+    {&luaHwBoost.common, false, 0},
+    {&luaHwBoostAct.common, true, 0},
+    {&luaHwBoostStart.common, false, 1},
+    {&luaHwBoostEnd.common, false, 6},
+    {&luaHwTurbo.common, false, 0},
+    {&luaHwTurboDelay.common, true, 0},
+    {&luaHwTurboUp.common, true, 0},
+    {&luaHwTurboDown.common, true, 0},
+};
+
+static uint32_t hwEscResultAt; // when the last result started being shown
+
+static void luaparamHwEscOutput(propertiesCommon *item, uint8_t arg)
+{
+    UNUSED(item);
+    for (uint8_t ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ch++)
+    {
+        rx_config_pwm_t pwm;
+        pwm.raw = config.GetPwmChannel(ch)->raw;
+        const bool want = (arg != 0) && (ch == arg - 1);
+        if (pwm.val.hwEsc != want)
+        {
+            pwm.val.hwEsc = want;
+            config.SetPwmChannelRaw(ch, pwm.raw);
+        }
+    }
+}
+
+static void hwEscLoadFields()
+{
+    const int8_t out = hwEscGetOutput();
+    luaHwEscOutput.value = out < 0 ? 0 : out + 1;
+    const bool valid = hwEscBlockValid();
+    for (uint8_t i = 0; i < HwEsc::S_COUNT; i++)
+    {
+        const HwEscLuaField &f = hwEscFields[i];
+        const uint8_t raw = hwEscGetRaw(i);
+        if (f.selection)
+            ((selectionParameter *)f.param)->value = raw;
+        else
+            ((int8Parameter *)f.param)->properties.u.value = raw + f.shift;
+        if (valid)
+            f.param->type = (crsf_value_type_e)((uint8_t)f.param->type & ~CRSF_FIELD_HIDDEN);
+        else
+            f.param->type = (crsf_value_type_e)((uint8_t)f.param->type | CRSF_FIELD_HIDDEN);
+    }
+    LUA_FIELD_VISIBLE(luaHwEscWrite, valid)
+    luaHwEscWrite.common.name = hwEscIsDirty() ? "Write to ESC *" : "Write to ESC";
+}
 
 static uint8_t sanitizePwmMode(uint8_t mode)
 {
@@ -576,6 +715,54 @@ void RXEndpoint::luaparamSetFailsafe(propertiesCommon *item, uint8_t arg)
   sendCommandResponse((commandParameter *)item, newStep, msg);
 }
 
+void RXEndpoint::luaparamHwEscCommand(propertiesCommon *item, uint8_t arg)
+{
+  commandParameter *cmd = (commandParameter *)item;
+  const bool isWrite = cmd == &luaHwEscWrite;
+  bool started = false;
+
+  switch (arg)
+  {
+  case lcsClick:
+    if (isWrite && hwEscBlockValid())
+    {
+      sendCommandResponse(cmd, lcsAskConfirm, "Write to ESC?");
+      return;
+    }
+    started = isWrite ? hwEscStartWrite() : hwEscStartRead();
+    break;
+  case lcsConfirmed:
+    started = hwEscStartWrite();
+    break;
+  case lcsCancel:
+    hwEscResultAt = 0;
+    sendCommandResponse(cmd, lcsIdle, STR_EMPTYSPACE);
+    return;
+  default:
+    break;
+  }
+
+  if (started)
+    hwEscResultAt = 0;
+
+  const HwEscState st = hwEscGetState();
+  if (st == HWESC_BUSY)
+  {
+    sendCommandResponse(cmd, lcsExecuting, hwEscGetMessage());
+    return;
+  }
+  if (arg == lcsClick || arg == lcsConfirmed || hwEscResultAt == 0)
+  {
+    // Show the result for a moment before closing
+    hwEscResultAt = millis();
+    hwEscLoadFields();
+  }
+  if (millis() - hwEscResultAt < 2000)
+    sendCommandResponse(cmd, lcsExecuting, hwEscGetMessage());
+  else
+    sendCommandResponse(cmd, lcsIdle, hwEscGetMessage());
+}
+
 static void luaparamSetPower(propertiesCommon* item, uint8_t arg)
 {
   UNUSED(item);
@@ -672,6 +859,30 @@ void RXEndpoint::registerParameters()
     registerParameter(&luaSetFailsafe, [&](propertiesCommon* item, uint8_t arg) {
         luaparamSetFailsafe(item, arg);
     });
+
+    // Hobbywing ESC programming over the throttle output
+    {
+      char *p = hwEscOutputs + strlen(hwEscOutputs);
+      for (uint8_t ch = 1; ch <= GPIO_PIN_PWM_OUTPUTS_COUNT && ch <= PWM_MAX_CHANNELS; ch++)
+      {
+        p += sprintf(p, ";%u", ch);
+      }
+    }
+    registerParameter(&luaHwEscFolder);
+    registerParameter(&luaHwEscOutput, &luaparamHwEscOutput, luaHwEscFolder.common.id);
+    registerParameter(&luaHwEscRead, [&](propertiesCommon* item, uint8_t arg) {
+        luaparamHwEscCommand(item, arg);
+    }, luaHwEscFolder.common.id);
+    for (uint8_t i = 0; i < HwEsc::S_COUNT; i++)
+    {
+      registerParameter(hwEscFields[i].param, [i](propertiesCommon* item, int32_t arg) {
+          hwEscSetRaw(i, (uint8_t)(arg - hwEscFields[i].shift));
+          hwEscLoadFields();
+      }, luaHwEscFolder.common.id);
+    }
+    registerParameter(&luaHwEscWrite, [&](propertiesCommon* item, uint8_t arg) {
+        luaparamHwEscCommand(item, arg);
+    }, luaHwEscFolder.common.id);
   }
 
   registerParameter(&luaBindStorage, [](propertiesCommon* item, uint8_t arg) {
@@ -733,6 +944,7 @@ void RXEndpoint::updateParameters()
   if (OPT_HAS_SERVO_OUTPUT)
   {
     loadMappingChannelFields();
+    hwEscLoadFields();
   }
 
   if (config.GetModelId() == 255)

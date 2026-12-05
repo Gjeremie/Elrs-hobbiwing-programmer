@@ -16,6 +16,7 @@ static int8_t servoPins[PWM_MAX_CHANNELS];
 static pwm_channel_t pwmChannels[PWM_MAX_CHANNELS];
 static uint16_t pwmChannelValues[PWM_MAX_CHANNELS];
 static bool initialized = false;
+static uint32_t heldOutputs = 0; // bitmask of outputs lent to another module
 
 #if defined(PLATFORM_ESP32)
 static DShotRMT *dshotInstances[PWM_MAX_CHANNELS] = {nullptr};
@@ -50,6 +51,21 @@ static eOutputDrive outputDrive(uint8_t ch)
         }
     }
     return odDirect;
+}
+
+static void allocateOutput(uint8_t ch, uint16_t frequency)
+{
+    const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
+    auto polarity = PWM_POLARITY_NORMAL;
+    if (outputDrive(ch) == odInverted)
+    {
+        polarity = PWM_POLARITY_INVERTED;
+    }
+    else if (outputDrive(ch) == odLowSide && chConfig->val.mode != som10KHzDuty)
+    {
+        polarity = PWM_POLARITY_INVERTED_IDLE_LOW;
+    }
+    pwmChannels[ch] = PWM.allocate(servoPins[ch], frequency, polarity);
 }
 
 void ICACHE_RAM_ATTR servoNewChannelsAvailable()
@@ -125,6 +141,8 @@ static void servoWriteDshot(eServoOutputMode chMode, uint8_t ch, uint16_t us)
 
 static void servoWrite(uint8_t ch, uint16_t us)
 {
+    if (heldOutputs & (1UL << ch))
+        return;
     const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
     const eServoOutputMode chMode = (eServoOutputMode)chConfig->val.mode;
     if (chMode == somDShot || chMode == somDShot3D)
@@ -230,6 +248,50 @@ static void servoUsToFailsafeConfig(uint8_t ch, uint16_t us)
 void servoCurrentToFailsafeConfig()
 {
     servoCalcAllChannels(&servoUsToFailsafeConfig);
+}
+
+int8_t servoHoldOutput(uint8_t ch, bool hold)
+{
+    if (ch >= GPIO_PIN_PWM_OUTPUTS_COUNT || servoPins[ch] == UNDEF_PIN)
+        return -1;
+    const uint32_t bit = 1UL << ch;
+    if (hold)
+    {
+        if (!(heldOutputs & bit))
+        {
+            heldOutputs |= bit;
+            if (pwmChannels[ch] != -1)
+            {
+                PWM.release(pwmChannels[ch]);
+                pwmChannels[ch] = -1;
+            }
+        }
+    }
+    else if (heldOutputs & bit)
+    {
+        heldOutputs &= ~bit;
+        pwmChannelValues[ch] = UINT16_MAX; // force the next write
+        pinMode(servoPins[ch], OUTPUT);
+        digitalWrite(servoPins[ch], outputDrive(ch) == odInverted ? HIGH : LOW);
+        if (initialized)
+        {
+            const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
+            const auto frequency = servoOutputModeToFrequency((eServoOutputMode)chConfig->val.mode);
+            if (frequency)
+            {
+                allocateOutput(ch, frequency);
+            }
+            newChannelsAvailable = true; // rewrite outputs on the next update
+        }
+    }
+    return servoPins[ch];
+}
+
+uint16_t servoGetOutputUs(uint8_t ch)
+{
+    if (ch >= GPIO_PIN_PWM_OUTPUTS_COUNT || pwmChannelValues[ch] == UINT16_MAX)
+        return 0;
+    return pwmChannelValues[ch];
 }
 
 static void servosUpdate(unsigned long now)
@@ -358,18 +420,9 @@ static int event()
         {
             const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
             const auto frequency = servoOutputModeToFrequency((eServoOutputMode)chConfig->val.mode);
-            if (frequency && servoPins[ch] != UNDEF_PIN)
+            if (frequency && servoPins[ch] != UNDEF_PIN && !(heldOutputs & (1UL << ch)))
             {
-                auto polarity = PWM_POLARITY_NORMAL;
-                if (outputDrive(ch) == odInverted)
-                {
-                    polarity = PWM_POLARITY_INVERTED;
-                }
-                else if (outputDrive(ch) == odLowSide && chConfig->val.mode != som10KHzDuty)
-                {
-                    polarity = PWM_POLARITY_INVERTED_IDLE_LOW;
-                }
-                pwmChannels[ch] = PWM.allocate(servoPins[ch], frequency, polarity);
+                allocateOutput(ch, frequency);
             }
 #if defined(PLATFORM_ESP32)
             else if ((eServoOutputMode)chConfig->val.mode == somDShot || (eServoOutputMode)chConfig->val.mode == somDShot3D)

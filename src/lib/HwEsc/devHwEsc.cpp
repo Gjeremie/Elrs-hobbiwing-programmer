@@ -1,0 +1,429 @@
+#include "targets.h"
+
+#if defined(TARGET_RX)
+
+#include "devHwEsc.h"
+#include "HwEscProtocol.h"
+#include "common.h"
+#include "config.h"
+#include "crsf_protocol.h"
+#include "devServoOutput.h"
+#include "logging.h"
+
+#if defined(PLATFORM_ESP8266)
+#include "HwEscWire.h"
+#define HWESC_SUPPORTED 1
+#else
+#define HWESC_SUPPORTED 0
+#endif
+
+#if !defined(HW_ESC_DEFAULT_CODE)
+// Session code of the ESC this was developed on (EZRUN Mini28 FW 01-00.2.12).
+// Used only if the code broadcast at power-up was missed.
+#define HW_ESC_DEFAULT_CODE "43267240"
+#endif
+
+using namespace HwEsc;
+
+static const uint32_t BOOT_LISTEN_MS = 3000;
+static const uint32_t REPLY_TIMEOUT_MS = 60;
+static const uint32_t READ_TIMEOUT_MS = 150;
+static const uint32_t WRITE_TIMEOUT_MS = 600;
+static const uint16_t NEUTRAL_TOLERANCE_US = 60;
+
+enum Job : uint8_t { JOB_NONE, JOB_READ, JOB_WRITE };
+
+enum Step : uint8_t
+{
+    ST_IDLE,
+    ST_BOOT_LISTEN,
+    ST_POLL,          // waiting for a poll reply
+    ST_WAKE_HELLO,    // hello sent, short pause
+    ST_WAKE_POLL1,
+    ST_WAKE_CODE,     // code + poll sent
+    ST_WAKE_ENTER,    // enter + poll sent
+    ST_WAKE_POLLS,    // polling until the ESC answers
+    ST_READ,          // settings read sent
+    ST_WRITE,         // settings write sent
+    ST_VERIFY_WAIT,   // write got no clean reply: wait, then read back
+    ST_VERIFY,        // verification read sent
+};
+
+static int8_t escOutput = -1;
+static int8_t escPin = -1;
+static Job job = JOB_NONE;
+static Step step = ST_IDLE;
+static HwEscState state = HWESC_IDLE;
+static const char *message = "";
+static uint8_t tries;
+static uint32_t stepStart;
+static uint32_t stepTimeout;
+
+static uint8_t block[BLOCK_LEN];   // local (editable) copy
+static uint8_t escBlock[BLOCK_LEN];// what the ESC has
+static bool blockValid;
+static char sessionCode[9] = HW_ESC_DEFAULT_CODE;
+static bool codeFromBoot;
+
+static uint8_t txBuf[BLOCK_LEN + 16];
+
+// ---------------------------------------------------------------------------
+
+static int8_t findEscOutput()
+{
+    for (uint8_t ch = 0; ch < GPIO_PIN_PWM_OUTPUTS_COUNT; ch++)
+    {
+        if (config.GetPwmChannel(ch)->val.hwEsc)
+            return ch;
+    }
+    return -1;
+}
+
+static bool throttleAtNeutral()
+{
+    const rx_config_pwm_t *cfg = config.GetPwmChannel(escOutput);
+    const uint32_t crsf = ChannelData[cfg->val.inputChannel];
+    if (crsf == CRSF_CHANNEL_VALUE_UNSET)
+        return true; // nothing sent to the ESC yet
+    int32_t us = CRSF_to_US(crsf);
+    if (cfg->val.inverted)
+        us = 2 * US_CHANNEL_VALUE_CENTER - us;
+    return abs(us - (int32_t)US_CHANNEL_VALUE_CENTER) <= NEUTRAL_TOLERANCE_US;
+}
+
+#if HWESC_SUPPORTED
+static void sendFrame(const uint8_t *d, size_t n, Step next, uint32_t timeoutMs)
+{
+    HwEscWire::send(d, n);
+    step = next;
+    stepStart = millis();
+    stepTimeout = timeoutMs;
+}
+
+static void sendPoll(Step next)
+{
+    size_t n = buildRead(REG_POLL, 1, txBuf);
+    sendFrame(txBuf, n, next, REPLY_TIMEOUT_MS);
+}
+
+static void finish(HwEscState result, const char *msg)
+{
+    HwEscWire::end();
+    servoHoldOutput(escOutput, false);
+    job = JOB_NONE;
+    step = ST_IDLE;
+    state = result;
+    message = msg;
+    DBGLN("HwEsc: %s", msg);
+}
+
+static void startJobAction()
+{
+    if (job == JOB_READ)
+    {
+        size_t n = buildRead(REG_SETTINGS, SETTINGS_READ_REGS, txBuf);
+        sendFrame(txBuf, n, ST_READ, READ_TIMEOUT_MS);
+    }
+    else
+    {
+        size_t n = buildWrite(REG_SETTINGS, block, BLOCK_LEN, txBuf);
+        sendFrame(txBuf, n, ST_WRITE, WRITE_TIMEOUT_MS);
+    }
+    tries = 0;
+}
+
+// What arrived since the last frame was sent
+static ReplyKind takeReply(uint8_t fn, uint16_t reg, const uint8_t **data, size_t *len)
+{
+    size_t n = HwEscWire::available();
+    if (!n)
+        return REPLY_NONE;
+    ReplyKind k = parseReply(HwEscWire::packet(), n, fn, reg, data, len);
+    HwEscWire::clear();
+    return k;
+}
+#endif
+
+static bool startJob(Job j)
+{
+    if (state == HWESC_BUSY)
+        return false;
+#if !HWESC_SUPPORTED
+    state = HWESC_FAILED;
+    message = "Not supported on this RX";
+    return false;
+#else
+    escOutput = findEscOutput();
+    if (escOutput < 0)
+    {
+        state = HWESC_FAILED;
+        message = "Set ESC Output first";
+        return false;
+    }
+    if (j == JOB_WRITE && !blockValid)
+    {
+        state = HWESC_FAILED;
+        message = "Read the ESC first";
+        return false;
+    }
+    if (!throttleAtNeutral())
+    {
+        state = HWESC_FAILED;
+        message = "Throttle not at neutral";
+        return false;
+    }
+    escPin = servoHoldOutput(escOutput, true);
+    if (escPin < 0 || !HwEscWire::begin(escPin, BAUD))
+    {
+        servoHoldOutput(escOutput, false);
+        state = HWESC_FAILED;
+        message = "ESC pin not usable";
+        return false;
+    }
+    HwEscWire::listen(true);
+    job = j;
+    state = HWESC_BUSY;
+    message = j == JOB_READ ? "Reading..." : "Writing...";
+    tries = 0;
+    sendPoll(ST_POLL);
+    devicesTriggerEvent(EVENT_HWESC_JOB); // schedule a timeout soon
+    return true;
+#endif
+}
+
+bool hwEscStartRead() { return startJob(JOB_READ); }
+bool hwEscStartWrite() { return startJob(JOB_WRITE); }
+HwEscState hwEscGetState() { return state; }
+const char *hwEscGetMessage() { return message; }
+bool hwEscBlockValid() { return blockValid; }
+int8_t hwEscGetOutput() { return findEscOutput(); }
+const char *hwEscSessionCode() { return sessionCode; }
+
+uint8_t hwEscGetRaw(uint8_t setting)
+{
+    if (setting >= S_COUNT)
+        return 0;
+    return block[SETTINGS[setting].offset];
+}
+
+void hwEscSetRaw(uint8_t setting, uint8_t raw)
+{
+    if (setting >= S_COUNT)
+        return;
+    const SettingInfo &s = SETTINGS[setting];
+    if (raw < s.rawMin) raw = s.rawMin;
+    if (raw > s.rawMax) raw = s.rawMax;
+    block[s.offset] = raw;
+}
+
+bool hwEscIsDirty() { return blockValid && memcmp(block, escBlock, BLOCK_LEN) != 0; }
+
+// ---------------------------------------------------------------------------
+// Device callbacks
+// ---------------------------------------------------------------------------
+
+static bool initialize()
+{
+#if HWESC_SUPPORTED
+    escOutput = findEscOutput();
+    if (escOutput < 0)
+        return true;
+    // Listen for the session code the ESC broadcasts after power-up.
+    escPin = servoHoldOutput(escOutput, true);
+    if (escPin >= 0 && HwEscWire::begin(escPin, BOOT_BAUD))
+    {
+        HwEscWire::listen(true);
+        step = ST_BOOT_LISTEN;
+        stepStart = millis();
+    }
+    else
+    {
+        servoHoldOutput(escOutput, false);
+    }
+#endif
+    return true;
+}
+
+static int start()
+{
+    return step == ST_BOOT_LISTEN ? 5 : DURATION_NEVER;
+}
+
+static int event()
+{
+    return state == HWESC_BUSY || step == ST_BOOT_LISTEN ? 1 : DURATION_IGNORE;
+}
+
+static int timeout()
+{
+#if HWESC_SUPPORTED
+    const uint32_t now = millis();
+    const uint8_t *data;
+    size_t len;
+    ReplyKind k;
+
+    switch (step)
+    {
+    case ST_IDLE:
+        return DURATION_NEVER;
+
+    case ST_BOOT_LISTEN:
+        if (HwEscWire::available())
+        {
+            char code[9];
+            if (findSessionCode(HwEscWire::packet(), HwEscWire::available(), code))
+            {
+                memcpy(sessionCode, code, sizeof(sessionCode));
+                codeFromBoot = true;
+                DBGLN("HwEsc: session code %s", sessionCode);
+            }
+            HwEscWire::clear();
+        }
+        if (codeFromBoot || now - stepStart > BOOT_LISTEN_MS)
+        {
+            HwEscWire::end();
+            servoHoldOutput(escOutput, false);
+            step = ST_IDLE;
+            return DURATION_NEVER;
+        }
+        return 5;
+
+    case ST_POLL:
+        k = takeReply(FN_READ, REG_POLL, &data, &len);
+        if (k == REPLY_OK)
+        {
+            startJobAction();
+            return 2;
+        }
+        if (k == REPLY_BUSY || now - stepStart > stepTimeout)
+        {
+            if (++tries < 3)
+            {
+                sendPoll(ST_POLL);
+                return 2;
+            }
+            // Not answering: send the program box's connect sequence.
+            sendFrame(HELLO, sizeof(HELLO), ST_WAKE_HELLO, 300);
+            return 10;
+        }
+        return 2;
+
+    case ST_WAKE_HELLO:
+        if (now - stepStart > stepTimeout)
+        {
+            HwEscWire::clear();
+            sendPoll(ST_WAKE_POLL1);
+        }
+        return 5;
+
+    case ST_WAKE_POLL1:
+        if (now - stepStart > stepTimeout)
+        {
+            size_t n = 0;
+            memcpy(txBuf, sessionCode, 8);
+            n = 8 + buildRead(REG_POLL, 1, txBuf + 8);
+            sendFrame(txBuf, n, ST_WAKE_CODE, 30);
+        }
+        return 5;
+
+    case ST_WAKE_CODE:
+        if (now - stepStart > stepTimeout)
+        {
+            memcpy(txBuf, ENTER, sizeof(ENTER));
+            size_t n = sizeof(ENTER) + buildRead(REG_POLL, 1, txBuf + sizeof(ENTER));
+            sendFrame(txBuf, n, ST_WAKE_ENTER, REPLY_TIMEOUT_MS);
+            tries = 0;
+        }
+        return 5;
+
+    case ST_WAKE_ENTER:
+    case ST_WAKE_POLLS:
+        k = takeReply(FN_READ, REG_POLL, &data, &len);
+        if (k == REPLY_OK)
+        {
+            startJobAction();
+            return 2;
+        }
+        if (now - stepStart > stepTimeout)
+        {
+            if (++tries > 12)
+            {
+                finish(HWESC_FAILED, "No answer from ESC");
+                return DURATION_NEVER;
+            }
+            sendPoll(ST_WAKE_POLLS);
+        }
+        return 2;
+
+    case ST_READ:
+    case ST_VERIFY:
+        k = takeReply(FN_READ, REG_SETTINGS, &data, &len);
+        if (k == REPLY_OK && len >= BLOCK_LEN)
+        {
+            if (step == ST_VERIFY)
+            {
+                const bool ok = memcmp(data, block, BLOCK_LEN) == 0;
+                memcpy(escBlock, data, BLOCK_LEN);
+                finish(ok ? HWESC_DONE : HWESC_FAILED, ok ? "Saved to ESC" : "ESC did not take it");
+            }
+            else
+            {
+                memcpy(block, data, BLOCK_LEN);
+                memcpy(escBlock, data, BLOCK_LEN);
+                blockValid = true;
+                finish(HWESC_DONE, "Read OK");
+            }
+            return DURATION_NEVER;
+        }
+        if (k == REPLY_BUSY || k == REPLY_ERROR || now - stepStart > stepTimeout)
+        {
+            if (++tries > 5)
+            {
+                finish(HWESC_FAILED, "Read failed");
+                return DURATION_NEVER;
+            }
+            size_t n = buildRead(REG_SETTINGS, SETTINGS_READ_REGS, txBuf);
+            sendFrame(txBuf, n, step, READ_TIMEOUT_MS);
+        }
+        return 2;
+
+    case ST_WRITE:
+        k = takeReply(FN_RW, REG_SETTINGS, &data, &len);
+        if (k == REPLY_OK && len == BLOCK_LEN && memcmp(data, block, BLOCK_LEN) == 0)
+        {
+            memcpy(escBlock, block, BLOCK_LEN);
+            finish(HWESC_DONE, "Saved to ESC");
+            return DURATION_NEVER;
+        }
+        if (k != REPLY_NONE || now - stepStart > stepTimeout)
+        {
+            // Busy/odd reply or none: the ESC may still be saving. Check by reading back.
+            step = ST_VERIFY_WAIT;
+            stepStart = now;
+            stepTimeout = 600;
+        }
+        return 5;
+
+    case ST_VERIFY_WAIT:
+        if (now - stepStart > stepTimeout)
+        {
+            tries = 0;
+            HwEscWire::clear();
+            size_t n = buildRead(REG_SETTINGS, SETTINGS_READ_REGS, txBuf);
+            sendFrame(txBuf, n, ST_VERIFY, READ_TIMEOUT_MS);
+        }
+        return 5;
+    }
+#endif
+    return DURATION_NEVER;
+}
+
+device_t HwEsc_device = {
+    .initialize = initialize,
+    .start = start,
+    .event = event,
+    .timeout = timeout,
+    .subscribe = EVENT_HWESC_JOB,
+};
+
+#endif
