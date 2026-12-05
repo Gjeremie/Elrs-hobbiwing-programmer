@@ -115,6 +115,7 @@ static void finish(HwEscState result, const char *msg)
     state = result;
     message = msg;
     DBGLN("HwEsc: %s", msg);
+    devicesTriggerEvent(EVENT_HWESC_JOB); // refresh the Lua fields
 }
 
 static void startJobAction()

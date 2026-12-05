@@ -336,6 +336,29 @@ static const HwEscLuaField hwEscFields[HwEsc::S_COUNT] = {
     {&luaHwTurboDown.common, true, 0},
 };
 
+// Hidden field read by the "HW ESC" tool script, so it gets everything in one request:
+// [state+'0'] [valid '0'/'1'] [dirty '0'/'1'] [output+'0'] then raw+1 for each of the 26
+// settings (never 0), then the status message
+static char hwEscRawValue[4 + HwEsc::S_COUNT + 32];
+static stringParameter luaHwEscRaw = {
+    {"ESC Raw", (crsf_value_type_e)(CRSF_INFO | CRSF_FIELD_HIDDEN)},
+    hwEscRawValue
+};
+
+static void hwEscBuildRaw()
+{
+    char *p = hwEscRawValue;
+    const int8_t out = hwEscGetOutput();
+    *p++ = '0' + hwEscGetState();
+    *p++ = hwEscBlockValid() ? '1' : '0';
+    *p++ = hwEscIsDirty() ? '1' : '0';
+    *p++ = '0' + (out < 0 ? 0 : out + 1);
+    for (uint8_t i = 0; i < HwEsc::S_COUNT; i++)
+        *p++ = (char)(hwEscGetRaw(i) + 1);
+    strncpy(p, hwEscGetMessage(), sizeof(hwEscRawValue) - (p - hwEscRawValue) - 1);
+    hwEscRawValue[sizeof(hwEscRawValue) - 1] = '\0';
+}
+
 static uint32_t hwEscResultAt; // when the last result started being shown
 
 static void luaparamHwEscOutput(propertiesCommon *item, uint8_t arg)
@@ -374,6 +397,7 @@ static void hwEscLoadFields()
     }
     LUA_FIELD_VISIBLE(luaHwEscWrite, valid)
     luaHwEscWrite.common.name = hwEscIsDirty() ? "Write to ESC *" : "Write to ESC";
+    hwEscBuildRaw();
 }
 
 static uint8_t sanitizePwmMode(uint8_t mode)
@@ -882,6 +906,25 @@ void RXEndpoint::registerParameters()
         luaparamSetFailsafe(item, arg);
     });
 
+  }
+
+  registerParameter(&luaBindStorage, [](propertiesCommon* item, uint8_t arg) {
+    config.SetBindStorage((rx_config_bindstorage_t)arg);
+  });
+  registerParameter(&luaBindMode, [this](propertiesCommon* item, uint8_t arg){
+    // Complete when TX polls for status i.e. going back to idle, because we're going to lose connection
+    if (arg == lcsQuery) {
+      deferExecutionMillis(200, EnterBindingModeSafely);
+    }
+    sendCommandResponse(&luaBindMode, arg < 5 ? lcsExecuting : lcsIdle, arg < 5 ? "Entering..." : "");
+  });
+
+  registerParameter(&luaModelNumber);
+  registerParameter(&luaELRSversion);
+
+  if (OPT_HAS_SERVO_OUTPUT)
+  {
+    // Registered last so the HW ESC tool script can find these by position
     // Hobbywing ESC programming over the throttle output
     {
       char *p = hwEscOutputs + strlen(hwEscOutputs);
@@ -905,21 +948,10 @@ void RXEndpoint::registerParameters()
     registerParameter(&luaHwEscWrite, [&](propertiesCommon* item, uint8_t arg) {
         luaparamHwEscCommand(item, arg);
     }, luaHwEscFolder.common.id);
+    // Hidden: everything above in one field, for the HW ESC tool script.
+    // Must stay the last registered parameter (the script finds it by the field count).
+    registerParameter(&luaHwEscRaw, nullptr, luaHwEscFolder.common.id);
   }
-
-  registerParameter(&luaBindStorage, [](propertiesCommon* item, uint8_t arg) {
-    config.SetBindStorage((rx_config_bindstorage_t)arg);
-  });
-  registerParameter(&luaBindMode, [this](propertiesCommon* item, uint8_t arg){
-    // Complete when TX polls for status i.e. going back to idle, because we're going to lose connection
-    if (arg == lcsQuery) {
-      deferExecutionMillis(200, EnterBindingModeSafely);
-    }
-    sendCommandResponse(&luaBindMode, arg < 5 ? lcsExecuting : lcsIdle, arg < 5 ? "Entering..." : "");
-  });
-
-  registerParameter(&luaModelNumber);
-  registerParameter(&luaELRSversion);
 }
 
 static void updateBindModeLabel()

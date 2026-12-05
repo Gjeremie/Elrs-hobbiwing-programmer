@@ -90,3 +90,18 @@ These numbers come from a capture of a Futaba receiver in SR mode with an SR ser
 
 **Never switch SR on for a normal servo or an ESC.** At 833 Hz a normal servo can
 overheat.
+
+## HW ESC tool script (all settings on one screen)
+
+Copy `src/lua/HW ESC.lua` to the radio SD card, into `/SCRIPTS/TOOLS/`, then run it
+from **SYS → Tools → HW ESC**. You don't need to open the receiver's menu.
+
+- It loads all ESC settings in a single request, through a hidden *ESC Raw* field.
+- **Scroll wheel:** move between lines.
+- **ENTER:** edit a value. ENTER again keeps the change; **EXIT** cancels it.
+- **[Read ESC] / [Write to ESC]:** read from or write to the ESC. Write asks for
+  confirmation first.
+
+The receiver needs firmware built from this tree, including the *ESC Raw* field. The
+script finds the ESC fields from the receiver's field count, because the Hobbywing ESC
+fields are registered last.
