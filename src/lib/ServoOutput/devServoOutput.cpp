@@ -53,6 +53,16 @@ static eOutputDrive outputDrive(uint8_t ch)
     return odDirect;
 }
 
+// Futaba SR (Super Response): 833 Hz frames, pulse = half the normal width with
+// Futaba's 1520 us neutral halved to 760 us (measured on a Futaba T-FHSS receiver in SR mode)
+static constexpr uint16_t SR_FREQUENCY = 833;
+
+static inline uint16_t srPulse(uint16_t us)
+{
+    // 1500 -> 760, 988..2012 -> 504..1016; capped so a stretched channel still fits the 1200 us frame
+    return constrain(us / 2 + 10, 260, 1100);
+}
+
 static void allocateOutput(uint8_t ch, uint16_t frequency)
 {
     const rx_config_pwm_t *chConfig = config.GetPwmChannel(ch);
@@ -64,6 +74,10 @@ static void allocateOutput(uint8_t ch, uint16_t frequency)
     else if (outputDrive(ch) == odLowSide && chConfig->val.mode != som10KHzDuty)
     {
         polarity = PWM_POLARITY_INVERTED_IDLE_LOW;
+    }
+    if (chConfig->val.narrow && chConfig->val.mode <= som400Hz)
+    {
+        frequency = SR_FREQUENCY; // Futaba SR: half-width pulses every 1.2 ms
     }
     pwmChannels[ch] = PWM.allocate(servoPins[ch], frequency, polarity);
 }
@@ -163,7 +177,7 @@ static void servoWrite(uint8_t ch, uint16_t us)
         }
         else
         {
-            PWM.setMicroseconds(pwmChannels[ch], us);
+            PWM.setMicroseconds(pwmChannels[ch], chConfig->val.narrow ? srPulse(us) : us);
         }
     }
 }

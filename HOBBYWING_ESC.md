@@ -72,3 +72,21 @@ Notes:
 | `src/lib/rx-crsf/RXParameters.cpp` | The Lua folder: 30 parameters |
 
 ESP32 receivers compile, but the ESC programming part is ESP8266/ESP8285 only for now.
+
+## Futaba SR (Super Response) output
+
+The *Output Mapping* folder has a **Futaba SR** option (Off/On) for each servo PWM
+output. It needs an SR-capable Futaba servo. When it's On, the output works the way a
+Futaba receiver in SR mode does:
+
+- **Frame:** 1200 µs (833 Hz), whatever refresh rate the output mode is set to.
+- **Pulse width:** half the normal one, with Futaba's 760 µs neutral. ELRS
+  988…1500…2012 µs becomes 504…760…1016 µs.
+
+These numbers come from a capture of a Futaba receiver in SR mode with an SR servo:
+- the frame was 1200 µs;
+- neutral was 760 µs;
+- the sweep ran from 582 to 940 µs.
+
+**Never switch SR on for a normal servo or an ESC.** At 833 Hz a normal servo can
+overheat.

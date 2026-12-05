@@ -189,6 +189,14 @@ static selectionParameter luaMappingStretch = {
     STR_EMPTYSPACE
 };
 
+// Futaba SR (Super Response) servos: 833 Hz, half-width pulses. Uses the 'narrow' config bit.
+static selectionParameter luaMappingFutabaSR = {
+    {"Futaba SR", CRSF_TEXT_SELECTION},
+    0, // value
+    "Off;On",
+    STR_EMPTYSPACE
+};
+
 // Option order follows eServoOutputFailsafeMode, which differs from eFailsafeMode
 static selectionParameter luaMappingFailsafeMode = {
     {"Failsafe", CRSF_TEXT_SELECTION},
@@ -380,6 +388,8 @@ void RXEndpoint::loadMappingChannelFields()
     setTextSelectionValue(&luaMappingOutputMode, sanitizePwmMode(pwmCh->val.mode));
     setTextSelectionValue(&luaMappingInverted, pwmCh->val.inverted);
     setTextSelectionValue(&luaMappingStretch, pwmCh->val.stretched);
+    setTextSelectionValue(&luaMappingFutabaSR, pwmCh->val.narrow);
+    LUA_FIELD_VISIBLE(luaMappingFutabaSR, pwmCh->val.mode <= som400Hz)
     setTextSelectionValue(&luaMappingFailsafeMode, pwmCh->val.failsafeMode);
     setUint16Value(&luaMappingFailsafePos, pwmCh->val.failsafe + US_CHANNEL_VALUE_MIN);
     LUA_FIELD_VISIBLE(luaMappingFailsafePos, pwmCh->val.failsafeMode == PWMFAILSAFE_SET_POSITION)
@@ -663,6 +673,17 @@ static void luaparamMappingStretch(propertiesCommon *item, uint8_t arg)
   config.SetPwmChannelRaw(ch, newPwmCh.raw);
 }
 
+static void luaparamMappingFutabaSR(propertiesCommon *item, uint8_t arg)
+{
+  UNUSED(item);
+  const uint8_t ch = luaMappingChannelOut.properties.u.value - 1;
+  rx_config_pwm_t newPwmCh;
+  newPwmCh.raw = config.GetPwmChannel(ch)->raw;
+  newPwmCh.val.narrow = arg;
+
+  config.SetPwmChannelRaw(ch, newPwmCh.raw);
+}
+
 static void luaparamMappingFailsafeMode(propertiesCommon *item, uint8_t arg)
 {
   UNUSED(item);
@@ -854,6 +875,7 @@ void RXEndpoint::registerParameters()
     registerParameter(&luaMappingOutputMode, &luaparamMappingOutputMode, luaMappingFolder.common.id);
     registerParameter(&luaMappingInverted, &luaparamMappingInverted, luaMappingFolder.common.id);
     registerParameter(&luaMappingStretch, &luaparamMappingStretch, luaMappingFolder.common.id);
+    registerParameter(&luaMappingFutabaSR, &luaparamMappingFutabaSR, luaMappingFolder.common.id);
     registerParameter(&luaMappingFailsafeMode, &luaparamMappingFailsafeMode, luaMappingFolder.common.id);
     registerParameter(&luaMappingFailsafePos, &luaparamMappingFailsafePos, luaMappingFolder.common.id);
     registerParameter(&luaSetFailsafe, [&](propertiesCommon* item, uint8_t arg) {
