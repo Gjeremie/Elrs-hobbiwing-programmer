@@ -2,8 +2,8 @@
 // Single-wire, half-duplex, open-drain UART on one GPIO (ESP8266/ESP8285).
 // The pin only ever pulls the line low; the ESC's own pull-up makes it high,
 // the same way the Hobbywing program box drives the throttle wire.
-// TX is bit-banged with interrupts off; RX is captured by a GPIO interrupt that
-// reads a whole packet (bytes until the line stays idle) inside the ISR.
+// TX is bit-banged with interrupts off for one byte at a time. RX uses the UART0
+// hardware on GPIO3, or a one-byte-per-interrupt reader on other pins.
 
 #include <stdint.h>
 #include <stddef.h>
