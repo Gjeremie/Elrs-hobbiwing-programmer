@@ -74,25 +74,39 @@ void ICACHE_RAM_ATTR hwTimer::phaseShift(int32_t newPhaseShift)
     PhaseShift = constrain(newPhaseShiftTicks, minTicks, maxTicks);
 }
 
+// The next timeout is relative to the previous one. If interrupts were held off
+// for longer than that (bit-banged ESC/servo programming does this for ~1 ms),
+// it is already in the past and timer0 would not fire again until the cycle
+// counter wraps (~53 s at 80 MHz): the link drops and LostConnection() spins
+// waiting for a tock until the soft WDT reboots. Push it just ahead instead.
+static inline void ICACHE_RAM_ATTR writeNextTimeout()
+{
+    const uint32_t minAhead = 10 * clockCyclesPerMicrosecond();
+    const uint32_t now = ESP.getCycleCount();
+    if ((int32_t)(NextTimeout - now) < (int32_t)minAhead)
+        NextTimeout = now + minAhead;
+    timer0_write(NextTimeout);
+}
+
 void ICACHE_RAM_ATTR hwTimer::callback()
 {
     if (running)
     {
 #if defined(TARGET_TX)
         NextTimeout += HWtimerInterval;
-        timer0_write(NextTimeout);
+        writeNextTimeout();
         callbackTock();
 #else
         NextTimeout += (HWtimerInterval >> 1) + (FreqOffset * HWTIMER_PRESCALER);
         if (hwTimer::isTick)
         {
-            timer0_write(NextTimeout);
+            writeNextTimeout();
             callbackTick();
         }
         else
         {
             NextTimeout += PhaseShift;
-            timer0_write(NextTimeout);
+            writeNextTimeout();
             PhaseShift = 0;
             callbackTock();
         }
