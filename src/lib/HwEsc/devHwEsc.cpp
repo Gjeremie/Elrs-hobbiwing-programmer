@@ -277,9 +277,9 @@ static void noteLastReset()
 #if defined(PLATFORM_ESP8266)
     const rst_info *ri = ESP.getResetInfoPtr();
     if (ri->reason == REASON_EXCEPTION_RST)
-        snprintf(bootMessage, sizeof(bootMessage), "exc %u pc %08x", (unsigned)ri->exccause, (unsigned)ri->epc1);
+        snprintf(bootMessage, sizeof(bootMessage), "E%u %08x", (unsigned)ri->exccause, (unsigned)ri->epc1);
     else if (ri->reason == REASON_SOFT_WDT_RST)
-        snprintf(bootMessage, sizeof(bootMessage), "soft WDT pc %08x", (unsigned)ri->epc1);
+        snprintf(bootMessage, sizeof(bootMessage), "WDT %08x", (unsigned)ri->epc1);
     else if (ri->reason == REASON_WDT_RST)
         snprintf(bootMessage, sizeof(bootMessage), "HW WDT");
     else

@@ -262,7 +262,7 @@ static commandParameter luaHwEscProg = {
 };
 
 static stringParameter luaHwEscLastReset = {
-    {"Last Reset", (crsf_value_type_e)(CRSF_INFO | CRSF_FIELD_HIDDEN)},
+    {"Reset", (crsf_value_type_e)(CRSF_INFO | CRSF_FIELD_HIDDEN)},
     STR_EMPTYSPACE
 };
 
