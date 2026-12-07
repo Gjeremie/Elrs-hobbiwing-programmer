@@ -59,6 +59,7 @@ local base            -- field id of the "Hobbywing ESC" folder
 local outOptions = { "Off" }
 local raw = {}        -- raw value per setting
 local escState, valid, dirty, output, message, prog = 0, false, false, 0, "", false
+local lastField, lastName = 0, ""
 local step = "ping"   -- ping, check, options, ready
 local pending         -- field id we're waiting for
 local chunk, buf = 0, {}
@@ -113,11 +114,16 @@ end
 -- A whole field arrived (all chunks); t = parent, type, name, data...
 local function onField(id, t)
   local name, i = cstring(t, 3)
+  if id == lastField then lastName = name end
   if step == "check" then
-    if id == base + RAW and name == "ESC Raw" then
+    if name == "ESC Raw" then
+      base = id - RAW -- found it (normally the last field)
       step = "options"
+    elseif id > 1 and lastField - id < 40 then
+      request(id - 1) -- search backwards for it
+      return
     else
-      message, step = "RX firmware has no ESC support", "error"
+      message, step = "No ESC support (last: " .. lastName .. " #" .. lastField .. ")", "error"
       return
     end
   end
@@ -148,6 +154,7 @@ local function receive()
       local _, i = cstring(d, 3)
       local count = d[i + 12]
       base = count - FIELDS_IN_FOLDER + 1
+      lastField = count
       step = "check"
       request(count)
     elseif cmd == 0x2B and d[2] == RX and d[3] == pending then
@@ -260,7 +267,7 @@ local function draw()
   lcd.drawText(1, 0, "Hobbywing ESC", INVERS)
   if step ~= "ready" then
     local txt = ({ ping = "Waiting for RX...", check = "Checking RX...", options = "Loading..." })[step] or message
-    lcd.drawText(2, 20, txt, 0)
+    lcd.drawText(1, 20, txt, SMLSIZE)
     return
   end
   if confirm then
