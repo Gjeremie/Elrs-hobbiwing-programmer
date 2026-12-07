@@ -233,7 +233,8 @@ typedef union {
                  narrow:1,       // Narrow output mode (half pulse width)
                  failsafeMode:2, // failsafe output mode (eServoOutputFailsafeMode)
                  hwEsc:1,        // a Hobbywing ESC is on this output (programmable over the throttle wire)
-                 unused:7;       // FUTURE: When someone complains "everyone" uses inverted polarity PWM or something :/
+                 hwEscProg:1,    // start in ESC program mode at the next power-up (cleared at boot)
+                 unused:6;       // FUTURE: When someone complains "everyone" uses inverted polarity PWM or something :/
     } val;
     uint32_t raw;
 } rx_config_pwm_t;

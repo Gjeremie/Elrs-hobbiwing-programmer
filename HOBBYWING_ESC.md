@@ -38,27 +38,27 @@ to your throttle channel in *Output Mapping*.
 
 ## Use
 
-1. Open ExpressLRS Lua → *Hobbywing ESC* → set **ESC Output** to the output the ESC
-   is on.
-   - This saves the receiver config, and the link reconnects.
-   - Power-cycle the car once afterwards, so the receiver can catch the ESC's
-     start-up session code.
-2. With the throttle at neutral, run **Read ESC**. The settings appear in the folder.
-3. Change what you want. **Write to ESC \*** shows a star while there are unsaved
-   changes.
-4. Run **Write to ESC** and confirm. You should see "Saved to ESC". The firmware reads
-   the values back to check them.
+A Hobbywing ESC only accepts programming **before it has seen a throttle signal**.
+Once it is armed, it ignores the program box protocol. So you program it in
+*program mode*:
 
-Notes:
+1. Set **ESC Output** (ELRS Lua → *Hobbywing ESC*, or the HW ESC tool script) to the
+   output the ESC is on.
+2. Run **Program ESC**. Then **power-cycle the car**.
+3. The receiver starts with the ESC output silent, so the ESC is not armed and the car
+   can't drive. It catches the ESC's start-up code and reads the settings by itself.
+   The screen should show *Read OK*.
+4. Change the settings you want, then run **Write to ESC** (it asks you to confirm).
+   **Read ESC** re-reads the settings.
+5. Run **Exit Prog Mode** with the throttle at neutral, or just power-cycle. The ESC
+   gets its throttle signal back and arms as usual.
 
-- Read and write refuse to run unless the throttle channel is at neutral (±60 µs).
-- While the ESC is being programmed, PWM pulses to it stop. Afterwards they resume
-  automatically.
-- If the receiver missed the start-up code, it uses 43267240, the code for FW 2.12.
-  A different ESC firmware can have a different code. If that happens, power-cycle
-  the car with ESC Output already set, so the receiver can catch the code.
-- Some settings make the ESC restart after saving. That is normal: the LCD box does
-  the same.
+Program mode lasts for one power-up only. A normal power-up never touches the ESC
+line.
+
+If the receiver ever crashes and reboots, the folder shows a **Last Reset** line,
+such as `exc 3 pc 4021xxxx` or `soft WDT pc ...`. Send that line along with the
+`firmware.elf` from the build folder, so the crash can be traced to a line of code.
 
 ## What changed
 
@@ -99,8 +99,9 @@ from **SYS → Tools → HW ESC**. You don't need to open the receiver's menu.
 - It loads all ESC settings in a single request, through a hidden *ESC Raw* field.
 - **Scroll wheel:** move between lines.
 - **ENTER:** edit a value. ENTER again keeps the change; **EXIT** cancels it.
-- **[Read ESC] / [Write to ESC]:** read from or write to the ESC. Write asks for
-  confirmation first.
+- **[Program ESC] / [Exit Prog Mode]:** enter or leave program mode (see *Use*).
+- **[Read ESC] / [Write to ESC]:** read from or write to the ESC in program mode.
+  Write asks for confirmation first.
 
 The receiver needs firmware built from this tree, including the *ESC Raw* field. The
 script finds the ESC fields from the receiver's field count, because the Hobbywing ESC

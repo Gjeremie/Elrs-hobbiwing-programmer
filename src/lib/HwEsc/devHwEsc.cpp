@@ -11,6 +11,10 @@
 #include "logging.h"
 
 #if defined(PLATFORM_ESP8266)
+#include <Arduino.h>
+extern "C" {
+#include <user_interface.h>
+}
 #include "HwEscWire.h"
 #define HWESC_SUPPORTED 1
 #else
@@ -66,6 +70,8 @@ static char sessionCode[9] = HW_ESC_DEFAULT_CODE;
 static bool codeFromBoot;
 
 static uint8_t txBuf[BLOCK_LEN + 16];
+static bool progMode;
+static char bootMessage[48];
 
 // ---------------------------------------------------------------------------
 
@@ -108,8 +114,9 @@ static void sendPoll(Step next)
 
 static void finish(HwEscState result, const char *msg)
 {
-    HwEscWire::end();
-    servoHoldOutput(escOutput, false);
+    HwEscWire::end(); // line released: the ESC's pull-up keeps it idle
+    if (!progMode)
+        servoHoldOutput(escOutput, false);
     job = JOB_NONE;
     step = ST_IDLE;
     state = result;
@@ -167,16 +174,15 @@ static bool startJob(Job j)
         message = "Read the ESC first";
         return false;
     }
-    if (!throttleAtNeutral())
+    if (!progMode)
     {
         state = HWESC_FAILED;
-        message = "Throttle not at neutral";
+        message = "Enter Prog Mode first";
         return false;
     }
     escPin = servoHoldOutput(escOutput, true);
     if (escPin < 0 || !HwEscWire::begin(escPin, BAUD))
     {
-        servoHoldOutput(escOutput, false);
         state = HWESC_FAILED;
         message = "ESC pin not usable";
         return false;
@@ -199,6 +205,49 @@ const char *hwEscGetMessage() { return message; }
 bool hwEscBlockValid() { return blockValid; }
 int8_t hwEscGetOutput() { return findEscOutput(); }
 const char *hwEscSessionCode() { return sessionCode; }
+bool hwEscInProgMode() { return progMode; }
+
+void hwEscRequestProgMode()
+{
+    const int8_t out = findEscOutput();
+    if (out < 0)
+    {
+        state = HWESC_FAILED;
+        message = "Set ESC Output first";
+        return;
+    }
+    rx_config_pwm_t pwm;
+    pwm.raw = config.GetPwmChannel(out)->raw;
+    pwm.val.hwEscProg = 1;
+    config.SetPwmChannelRaw(out, pwm.raw);
+    state = HWESC_IDLE;
+    message = "Now power-cycle the car";
+}
+
+bool hwEscExitProgMode()
+{
+    if (!progMode || state == HWESC_BUSY)
+        return false;
+    escOutput = findEscOutput();
+    if (escOutput < 0 || !throttleAtNeutral())
+    {
+        state = HWESC_FAILED;
+        message = "Throttle not at neutral";
+        return false;
+    }
+    if (step == ST_BOOT_LISTEN)
+    {
+        HwEscWire::end();
+        step = ST_IDLE;
+    }
+    progMode = false;
+    servoHoldOutput(escOutput, false);
+    state = HWESC_IDLE;
+    message = "Throttle on, ready to drive";
+    return true;
+}
+
+const char *hwEscLastReset() { return bootMessage; }
 
 uint8_t hwEscGetRaw(uint8_t setting)
 {
@@ -223,23 +272,45 @@ bool hwEscIsDirty() { return blockValid && memcmp(block, escBlock, BLOCK_LEN) !=
 // Device callbacks
 // ---------------------------------------------------------------------------
 
+static void noteLastReset()
+{
+#if defined(PLATFORM_ESP8266)
+    const rst_info *ri = ESP.getResetInfoPtr();
+    if (ri->reason == REASON_EXCEPTION_RST)
+        snprintf(bootMessage, sizeof(bootMessage), "exc %u pc %08x", (unsigned)ri->exccause, (unsigned)ri->epc1);
+    else if (ri->reason == REASON_SOFT_WDT_RST)
+        snprintf(bootMessage, sizeof(bootMessage), "soft WDT pc %08x", (unsigned)ri->epc1);
+    else if (ri->reason == REASON_WDT_RST)
+        snprintf(bootMessage, sizeof(bootMessage), "HW WDT");
+    else
+        return;
+#endif
+}
+
 static bool initialize()
 {
+    noteLastReset();
 #if HWESC_SUPPORTED
     escOutput = findEscOutput();
     if (escOutput < 0)
         return true;
-    // Listen for the session code the ESC broadcasts after power-up.
+    rx_config_pwm_t pwm;
+    pwm.raw = config.GetPwmChannel(escOutput)->raw;
+    if (!pwm.val.hwEscProg)
+        return true; // normal start: the ESC gets its throttle signal at once
+
+    // Program mode, for this power-up only
+    pwm.val.hwEscProg = 0;
+    config.SetPwmChannelRaw(escOutput, pwm.raw);
+    progMode = true;
+    message = "Prog mode: reading ESC...";
     escPin = servoHoldOutput(escOutput, true);
     if (escPin >= 0 && HwEscWire::begin(escPin, BOOT_BAUD))
     {
+        // Catch the session code the ESC broadcasts after power-up, then read it
         HwEscWire::listen(true);
         step = ST_BOOT_LISTEN;
         stepStart = millis();
-    }
-    else
-    {
-        servoHoldOutput(escOutput, false);
     }
 #endif
     return true;
@@ -283,9 +354,10 @@ static int timeout()
         if (codeFromBoot || now - stepStart > BOOT_LISTEN_MS)
         {
             HwEscWire::end();
-            servoHoldOutput(escOutput, false);
             step = ST_IDLE;
-            return DURATION_NEVER;
+            if (progMode)
+                startJob(JOB_READ); // the ESC is not armed yet: read it now
+            return state == HWESC_BUSY ? 2 : DURATION_NEVER;
         }
         return 5;
 

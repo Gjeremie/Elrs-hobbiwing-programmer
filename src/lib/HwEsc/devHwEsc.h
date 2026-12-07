@@ -28,4 +28,12 @@ void hwEscSetRaw(uint8_t setting, uint8_t raw);  // edits the local copy only
 bool hwEscIsDirty();              // local copy differs from the ESC
 const char *hwEscSessionCode();   // code used to unlock the ESC
 
+// The ESC only accepts programming before it has seen a throttle signal, so
+// programming happens in "program mode": requested here, it starts at the next
+// power-up and keeps the ESC output silent (ESC not armed) until exited.
+bool hwEscInProgMode();
+void hwEscRequestProgMode();      // takes effect at the next power-up
+bool hwEscExitProgMode();         // give the ESC its throttle signal back (throttle at neutral)
+const char *hwEscLastReset();     // why the receiver last rebooted, if it crashed (else "")
+
 #endif

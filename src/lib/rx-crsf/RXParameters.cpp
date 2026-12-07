@@ -255,6 +255,17 @@ static selectionParameter luaHwEscOutput = {
     STR_EMPTYSPACE
 };
 
+static commandParameter luaHwEscProg = {
+    {"Program ESC", CRSF_COMMAND},
+    lcsIdle, // step
+    STR_EMPTYSPACE
+};
+
+static stringParameter luaHwEscLastReset = {
+    {"Last Reset", (crsf_value_type_e)(CRSF_INFO | CRSF_FIELD_HIDDEN)},
+    STR_EMPTYSPACE
+};
+
 static commandParameter luaHwEscRead = {
     {"Read ESC", CRSF_COMMAND},
     lcsIdle, // step
@@ -337,9 +348,9 @@ static const HwEscLuaField hwEscFields[HwEsc::S_COUNT] = {
 };
 
 // Hidden field read by the "HW ESC" tool script, so it gets everything in one request:
-// [state+'0'] [valid '0'/'1'] [dirty '0'/'1'] [output+'0'] then raw+1 for each of the 26
+// [state+'0'] [valid '0'/'1'] [dirty '0'/'1'] [output+'0'] [prog mode '0'/'1'] then raw+1 for each of the 26
 // settings (never 0), then the status message
-static char hwEscRawValue[4 + HwEsc::S_COUNT + 32];
+static char hwEscRawValue[5 + HwEsc::S_COUNT + 32];
 static stringParameter luaHwEscRaw = {
     {"ESC Raw", (crsf_value_type_e)(CRSF_INFO | CRSF_FIELD_HIDDEN)},
     hwEscRawValue
@@ -353,6 +364,7 @@ static void hwEscBuildRaw()
     *p++ = hwEscBlockValid() ? '1' : '0';
     *p++ = hwEscIsDirty() ? '1' : '0';
     *p++ = '0' + (out < 0 ? 0 : out + 1);
+    *p++ = hwEscInProgMode() ? '1' : '0';
     for (uint8_t i = 0; i < HwEsc::S_COUNT; i++)
         *p++ = (char)(hwEscGetRaw(i) + 1);
     strncpy(p, hwEscGetMessage(), sizeof(hwEscRawValue) - (p - hwEscRawValue) - 1);
@@ -395,7 +407,12 @@ static void hwEscLoadFields()
         else
             f.param->type = (crsf_value_type_e)((uint8_t)f.param->type | CRSF_FIELD_HIDDEN);
     }
-    LUA_FIELD_VISIBLE(luaHwEscWrite, valid)
+    const bool prog = hwEscInProgMode();
+    luaHwEscProg.common.name = prog ? "Exit Prog Mode" : "Program ESC";
+    LUA_FIELD_VISIBLE(luaHwEscRead, prog)
+    LUA_FIELD_VISIBLE(luaHwEscWrite, valid && prog)
+    luaHwEscLastReset.value = hwEscLastReset();
+    LUA_FIELD_VISIBLE(luaHwEscLastReset, hwEscLastReset()[0] != '\0')
     luaHwEscWrite.common.name = hwEscIsDirty() ? "Write to ESC *" : "Write to ESC";
     hwEscBuildRaw();
 }
@@ -766,6 +783,25 @@ void RXEndpoint::luaparamHwEscCommand(propertiesCommon *item, uint8_t arg)
   const bool isWrite = cmd == &luaHwEscWrite;
   bool started = false;
 
+  if (cmd == &luaHwEscProg)
+  {
+    if (arg == lcsClick)
+    {
+      if (hwEscInProgMode())
+        hwEscExitProgMode();
+      else
+        hwEscRequestProgMode();
+      hwEscLoadFields();
+      sendCommandResponse(cmd, lcsExecuting, hwEscGetMessage());
+      hwEscResultAt = millis();
+    }
+    else if (arg == lcsQuery && millis() - hwEscResultAt < 2000)
+      sendCommandResponse(cmd, lcsExecuting, hwEscGetMessage());
+    else
+      sendCommandResponse(cmd, lcsIdle, hwEscGetMessage());
+    return;
+  }
+
   switch (arg)
   {
   case lcsClick:
@@ -935,6 +971,9 @@ void RXEndpoint::registerParameters()
     }
     registerParameter(&luaHwEscFolder);
     registerParameter(&luaHwEscOutput, &luaparamHwEscOutput, luaHwEscFolder.common.id);
+    registerParameter(&luaHwEscProg, [&](propertiesCommon* item, uint8_t arg) {
+        luaparamHwEscCommand(item, arg);
+    }, luaHwEscFolder.common.id);
     registerParameter(&luaHwEscRead, [&](propertiesCommon* item, uint8_t arg) {
         luaparamHwEscCommand(item, arg);
     }, luaHwEscFolder.common.id);
@@ -948,6 +987,7 @@ void RXEndpoint::registerParameters()
     registerParameter(&luaHwEscWrite, [&](propertiesCommon* item, uint8_t arg) {
         luaparamHwEscCommand(item, arg);
     }, luaHwEscFolder.common.id);
+    registerParameter(&luaHwEscLastReset, nullptr, luaHwEscFolder.common.id);
     // Hidden: everything above in one field, for the HW ESC tool script.
     // Must stay the last registered parameter (the script finds it by the field count).
     registerParameter(&luaHwEscRaw, nullptr, luaHwEscFolder.common.id);

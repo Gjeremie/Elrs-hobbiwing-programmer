@@ -6,7 +6,7 @@
 
 local RX = 0xEC        -- CRSF address of the receiver
 local ME = 0xEF        -- handset address (same as elrsV3.lua)
-local FIELDS_IN_FOLDER = 31 -- folder, output, read, 26 settings, write, raw
+local FIELDS_IN_FOLDER = 33 -- folder, output, prog, read, 26 settings, write, last reset, raw
 
 local function list(...) return { ... } end
 local function range(from, to, step, fmt)
@@ -51,13 +51,14 @@ local S = {
   { "Turbo Down", TURBO_RATE },
 }
 
--- Rows on screen: 1 = ESC Output, 2 = Read, 3..28 = settings, 29 = Write
-local ROW_OUT, ROW_READ, ROW_FIRST, ROW_WRITE = 1, 2, 3, #S + 3
+-- Rows on screen: 1 = ESC Output, 2 = Program/Exit, 3 = Read, 4..29 = settings, 30 = Write
+local ROW_OUT, ROW_PROG, ROW_READ, ROW_FIRST, ROW_WRITE = 1, 2, 3, 4, #S + 4
+local RAW = 32 -- offset of the hidden ESC Raw field
 
 local base            -- field id of the "Hobbywing ESC" folder
 local outOptions = { "Off" }
 local raw = {}        -- raw value per setting
-local escState, valid, dirty, output, message = 0, false, false, 0, ""
+local escState, valid, dirty, output, message, prog = 0, false, false, 0, "", false
 local step = "ping"   -- ping, check, options, ready
 local pending         -- field id we're waiting for
 local chunk, buf = 0, {}
@@ -67,9 +68,10 @@ local sel, top, editing, editVal, confirm = 1, 1, false, 0, false
 
 local function fieldId(row)
   if row == ROW_OUT then return base + 1 end
-  if row == ROW_READ then return base + 2 end
-  if row == ROW_WRITE then return base + 29 end
-  return base + 3 + (row - ROW_FIRST)
+  if row == ROW_PROG then return base + 2 end
+  if row == ROW_READ then return base + 3 end
+  if row == ROW_WRITE then return base + 30 end
+  return base + 4 + (row - ROW_FIRST)
 end
 
 local function request(id, c)
@@ -112,21 +114,22 @@ end
 local function onField(id, t)
   local name, i = cstring(t, 3)
   if step == "check" then
-    if id == base + 30 and name == "ESC Raw" then
+    if id == base + RAW and name == "ESC Raw" then
       step = "options"
     else
       message, step = "RX firmware has no ESC support", "error"
       return
     end
   end
-  if id == base + 30 then
+  if id == base + RAW then
     local v = cstring(t, i)
     escState = string.byte(v, 1) - 48
     valid = string.byte(v, 2) == 49
     dirty = string.byte(v, 3) == 49
     output = string.byte(v, 4) - 48
-    for k = 1, #S do raw[k] = string.byte(v, 4 + k) - 1 end
-    message = string.sub(v, 5 + #S)
+    prog = string.byte(v, 5) == 49
+    for k = 1, #S do raw[k] = string.byte(v, 5 + k) - 1 end
+    message = string.sub(v, 6 + #S)
     polling = escState == 1
     if step == "options" then request(base + 1) end
   elseif id == base + 1 then
@@ -173,9 +176,9 @@ local function poll()
     if now > sentAt + 80 then request(pending, chunk) end -- retry
     return
   end
-  if step == "ready" and polling and now > nextPoll then
-    nextPoll = now + 30
-    request(base + 30)
+  if step == "ready" and now > nextPoll then
+    nextPoll = now + (polling and 30 or 100) -- keep the screen live
+    request(base + RAW)
   end
 end
 
@@ -185,11 +188,17 @@ local function refreshSoon()
 end
 
 local function startEdit()
-  if sel == ROW_READ then
+  if sel == ROW_PROG then
+    write(fieldId(ROW_PROG), 1)
+    message = prog and "Exiting..." or "Requesting..."
+    refreshSoon()
+  elseif sel == ROW_READ then
+    if not prog then message = "Program ESC first"; return end
     write(fieldId(ROW_READ), 1)
     escState, message = 1, "Reading..."
     refreshSoon()
   elseif sel == ROW_WRITE then
+    if not prog then message = "Program ESC first"; return end
     if valid then confirm = true end
   elseif sel == ROW_OUT then
     editing, editVal = true, output
@@ -232,6 +241,8 @@ local function rowText(row)
   if row == ROW_OUT then
     local v = editing and sel == ROW_OUT and editVal or output
     return "ESC Output", outOptions[v + 1] or "?"
+  elseif row == ROW_PROG then
+    return prog and "[Exit Prog Mode]" or "[Program ESC]", ""
   elseif row == ROW_READ then
     return "[Read ESC]", ""
   elseif row == ROW_WRITE then
@@ -271,7 +282,10 @@ local function draw()
     if row == sel and editing then vflags = vflags + INVERS + BLINK end
     lcd.drawText(LCD_W - 1, y, value, vflags + RIGHT)
   end
-  local status = message ~= "" and message or (valid and "" or "Press Read ESC")
+  local status = message
+  if status == "" then
+    status = prog and (valid and "" or "Press Read ESC") or "Program ESC, then power-cycle"
+  end
   if escState == 1 then status = message end
   lcd.drawText(1, LCD_H - 7, status, SMLSIZE)
 end
