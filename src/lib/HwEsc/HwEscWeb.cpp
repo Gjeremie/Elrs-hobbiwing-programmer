@@ -33,7 +33,8 @@ small{color:#666}
  <div class="row"><label>ESC output</label><select id="out"></select></div>
  <div class="row"><label>Session code <small>(8 digits)</small></label><input id="code" maxlength="8" size="9"></div>
  <div class="row"><span id="msg">Loading...</span></div>
- <div style="padding-top:8px"><button id="rd">Read ESC</button><button id="df" disabled>Load defaults</button><button id="wr" disabled>Write to ESC</button></div>
+ <div style="padding-top:8px"><button id="rd">Read ESC</button><button id="wr" disabled>Write to ESC</button></div>
+ <div style="padding-top:8px"><button id="df" disabled>Load defaults</button><button id="sb" disabled>Save backup</button><button id="lb" disabled>Load backup</button></div>
  <p><small>Switch the radio off, then power the car: the ESC must not have received throttle since power-up.</small></p>
 </div>
 <div class="card" id="set"></div>
@@ -73,7 +74,7 @@ const DEF=[1,24,0,1,1,0,0,20,3,1,0,4,0,0,0,80,8,4,0,0,11,39,20,2,7,7];
 // raw value of the first entry of each list (Throttle rate and Brake rate start at 1)
 const RMIN=S.map(s=>s[2]||0);
 const $=id=>document.getElementById(id);
-let esc=null,busy=false;
+let esc=null,busy=false,backup=null;
 S.forEach((s,i)=>{const r=document.createElement('div');r.className='row';
  r.innerHTML='<label>'+s[0]+'</label><select id="s'+i+'">'+s[1].map((t,k)=>'<option value="'+(k+RMIN[i])+'">'+t+'</option>').join('')+'</select>';
  $('set').appendChild(r);$('s'+i).onchange=mark;});
@@ -82,7 +83,10 @@ function show(j){
  $('msg').textContent=j.message||(j.valid?'':'Press Read ESC');busy=j.state==1;
  if($('out').options.length!=j.outputs+1){$('out').innerHTML='<option value="0">Off</option>'+R(1,j.outputs,v=>'<option value="'+v+'">Output '+v+'</option>').join('')}
  $('out').value=j.output; if(document.activeElement!=$('code'))$('code').value=j.code;
+ backup=j.backup;
  $('rd').disabled=busy;$('wr').disabled=busy||!j.valid;$('df').disabled=busy||!j.valid;
+ $('sb').disabled=busy||!j.valid;$('lb').disabled=busy||!j.valid||!backup;
+ $('lb').textContent=backup?'Load backup':'Load backup (none)';
  if(j.valid&&(!esc||j.fresh)){esc=j.settings;S.forEach((s,i)=>{$('s'+i).value=esc[i]});mark()}
  if(busy)setTimeout(poll,300);
 }
@@ -93,6 +97,10 @@ $('wr').onclick=()=>{if(!confirm('Write these settings to the ESC?'))return;
  post('/hwesc/write','code='+$('code').value+'&settings='+S.map((s,i)=>$('s'+i).value).join(','))};
 $('df').onclick=()=>{if(!confirm('Load the factory defaults? They are only sent to the ESC when you press Write.'))return;
  S.forEach((s,i)=>{$('s'+i).value=DEF[i]});mark();$('msg').textContent='Defaults loaded: press Write to save';};
+$('sb').onclick=()=>{if(!confirm((backup?'Overwrite the backup':'Save a backup')+' with the settings now on the ESC?'))return;
+ fetch('/hwesc/backup',{method:'POST'}).then(r=>r.json()).then(j=>{show(j)})};
+$('lb').onclick=()=>{if(!backup||!confirm('Load the backup? It is only sent to the ESC when you press Write.'))return;
+ S.forEach((s,i)=>{$('s'+i).value=backup[i]});mark();$('msg').textContent='Backup loaded: press Write to save';};
 $('out').onchange=()=>post('/hwesc/output','out='+$('out').value);
 poll();
 </script></body></html>
@@ -124,7 +132,24 @@ static void sendJson(AsyncWebServerRequest *request, bool fresh = false)
             j += ',';
         j += hwEscGetRaw(i);
     }
-    j += "]}";
+    j += "],\"backup\":";
+    uint8_t b[HwEsc::S_COUNT];
+    if (hwEscGetBackup(b))
+    {
+        j += '[';
+        for (uint8_t i = 0; i < HwEsc::S_COUNT; i++)
+        {
+            if (i)
+                j += ',';
+            j += b[i];
+        }
+        j += ']';
+    }
+    else
+    {
+        j += "null";
+    }
+    j += '}';
     request->send(200, "application/json", j);
 }
 
@@ -163,6 +188,10 @@ void hwEscRegisterWeb(AsyncWebServer &server)
             }
         }
         hwEscStartWrite();
+        sendJson(request);
+    });
+    server.on("/hwesc/backup", HTTP_POST, [](AsyncWebServerRequest *request) {
+        hwEscSaveBackup();
         sendJson(request);
     });
     server.on("/hwesc/output", HTTP_POST, [](AsyncWebServerRequest *request) {

@@ -26,7 +26,12 @@ bool hwEscBlockValid();           // settings were read from the ESC
 uint8_t hwEscGetRaw(uint8_t setting);            // HwEsc::Setting index
 void hwEscSetRaw(uint8_t setting, uint8_t raw);  // edits the local copy only
 bool hwEscIsDirty();
-bool hwEscLoadDefaults();         // factory values into the local copy (Write to save)              // local copy differs from the ESC
+bool hwEscLoadDefaults();
+// One backup per receiver, kept in the receiver's settings storage
+bool hwEscHasBackup();
+bool hwEscSaveBackup();           // the settings on the ESC (last read/write)
+bool hwEscLoadBackup();           // into the local copy (Write to save)
+bool hwEscGetBackup(uint8_t *values); // S_COUNT raw values         // factory values into the local copy (Write to save)              // local copy differs from the ESC
 const char *hwEscSessionCode();   // code used to unlock the ESC
 bool hwEscSetSessionCode(const char *code); // 8 digits
 

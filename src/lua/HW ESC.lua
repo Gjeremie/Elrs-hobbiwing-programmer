@@ -6,7 +6,7 @@
 
 local RX = 0xEC        -- CRSF address of the receiver
 local ME = 0xEF        -- handset address (same as elrsV3.lua)
-local FIELDS_IN_FOLDER = 34 -- folder, output, prog, read, 26 settings, write, defaults, last reset, raw
+local FIELDS_IN_FOLDER = 36 -- folder, output, prog, read, 26 settings, write, defaults, save/load backup, last reset, raw
 
 local function list(...) return { ... } end
 local function range(from, to, step, fmt)
@@ -52,13 +52,14 @@ local S = {
 }
 
 -- Rows on screen: 1 = ESC Output, 2 = Program/Exit, 3 = Read, 4..29 = settings, 30 = Write
-local ROW_OUT, ROW_PROG, ROW_READ, ROW_FIRST, ROW_DEFAULTS, ROW_WRITE = 1, 2, 3, 4, #S + 4, #S + 5
-local RAW = 33 -- offset of the hidden ESC Raw field
+local ROW_OUT, ROW_PROG, ROW_READ, ROW_FIRST = 1, 2, 3, 4
+local ROW_DEFAULTS, ROW_SAVE, ROW_LOAD, ROW_WRITE = #S + 4, #S + 5, #S + 6, #S + 7
+local RAW = 35 -- offset of the hidden ESC Raw field
 
 local base            -- field id of the "Hobbywing ESC" folder
 local outOptions = { "Off" }
 local raw = {}        -- raw value per setting
-local escState, valid, dirty, output, message, prog = 0, false, false, 0, "", false
+local escState, valid, dirty, output, message, prog, hasBackup = 0, false, false, 0, "", false, false
 local lastField, lastName = 0, ""
 local step = "ping"   -- ping, check, options, ready
 local pending         -- field id we're waiting for
@@ -73,6 +74,8 @@ local function fieldId(row)
   if row == ROW_READ then return base + 3 end
   if row == ROW_WRITE then return base + 30 end
   if row == ROW_DEFAULTS then return base + 31 end
+  if row == ROW_SAVE then return base + 32 end
+  if row == ROW_LOAD then return base + 33 end
   return base + 4 + (row - ROW_FIRST)
 end
 
@@ -135,8 +138,9 @@ local function onField(id, t)
     dirty = string.byte(v, 3) == 49
     output = string.byte(v, 4) - 48
     prog = string.byte(v, 5) == 49
-    for k = 1, #S do raw[k] = string.byte(v, 5 + k) - 1 end
-    message = string.sub(v, 6 + #S)
+    hasBackup = string.byte(v, 6) == 49
+    for k = 1, #S do raw[k] = string.byte(v, 6 + k) - 1 end
+    message = string.sub(v, 7 + #S)
     polling = escState == 1
     if step == "options" then request(base + 1) end
   elseif id == base + 1 then
@@ -211,6 +215,13 @@ local function startEdit()
   elseif sel == ROW_DEFAULTS then
     if not valid then message = "Read the ESC first"; return end
     confirm = "defaults"
+  elseif sel == ROW_SAVE then
+    if not valid then message = "Read the ESC first"; return end
+    confirm = "save"
+  elseif sel == ROW_LOAD then
+    if not valid then message = "Read the ESC first"; return end
+    if not hasBackup then message = "No backup saved"; return end
+    confirm = "load"
   elseif sel == ROW_OUT then
     editing, editVal = true, output
   elseif valid then
@@ -258,6 +269,10 @@ local function rowText(row)
     return "[Read ESC]", ""
   elseif row == ROW_DEFAULTS then
     return "[Load Defaults]", ""
+  elseif row == ROW_SAVE then
+    return "[Save Backup]", hasBackup and "saved" or ""
+  elseif row == ROW_LOAD then
+    return "[Load Backup]", hasBackup and "" or "none"
   elseif row == ROW_WRITE then
     return dirty and "[Write to ESC] *" or "[Write to ESC]", ""
   end
@@ -277,8 +292,11 @@ local function draw()
     return
   end
   if confirm then
-    lcd.drawText(2, 16, confirm == "write" and "Write to ESC?" or "Load factory defaults?", 0)
-    if confirm ~= "write" then lcd.drawText(2, 25, "(Write to save them)", SMLSIZE) end
+    local q = ({ write = "Write to ESC?", defaults = "Load factory defaults?",
+      save = hasBackup and "Overwrite backup?" or "Save backup?", load = "Load backup?" })[confirm]
+    lcd.drawText(2, 16, q, 0)
+    if confirm == "defaults" or confirm == "load" then lcd.drawText(2, 25, "(Write to save them)", SMLSIZE) end
+    if confirm == "save" then lcd.drawText(2, 25, "(settings now on the ESC)", SMLSIZE) end
     lcd.drawText(2, 32, "ENTER = yes  EXIT = no", SMLSIZE)
     return
   end
@@ -312,9 +330,15 @@ local function run(event)
       if confirm == "write" then
         write(fieldId(ROW_WRITE), 4) -- confirmed
         escState, message = 1, "Writing..."
-      else
+      elseif confirm == "defaults" then
         write(fieldId(ROW_DEFAULTS), 4) -- confirmed
         message = "Loading defaults..."
+      elseif confirm == "save" then
+        write(fieldId(ROW_SAVE), 4)
+        message = "Saving backup..."
+      else
+        write(fieldId(ROW_LOAD), 4)
+        message = "Loading backup..."
       end
       confirm = false
       refreshSoon()

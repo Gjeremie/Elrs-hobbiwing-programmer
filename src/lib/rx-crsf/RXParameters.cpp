@@ -278,6 +278,18 @@ static commandParameter luaHwEscDefaults = {
     STR_EMPTYSPACE
 };
 
+static commandParameter luaHwEscSaveBackup = {
+    {"Save Backup", CRSF_COMMAND},
+    lcsIdle, // step
+    STR_EMPTYSPACE
+};
+
+static commandParameter luaHwEscLoadBackup = {
+    {"Load Backup", CRSF_COMMAND},
+    lcsIdle, // step
+    STR_EMPTYSPACE
+};
+
 static commandParameter luaHwEscWrite = {
     {"Write to ESC", CRSF_COMMAND},
     lcsIdle, // step
@@ -354,9 +366,9 @@ static const HwEscLuaField hwEscFields[HwEsc::S_COUNT] = {
 };
 
 // Hidden field read by the "HW ESC" tool script, so it gets everything in one request:
-// [state+'0'] [valid '0'/'1'] [dirty '0'/'1'] [output+'0'] [prog mode '0'/'1'] then raw+1 for each of the 26
+// [state+'0'] [valid '0'/'1'] [dirty '0'/'1'] [output+'0'] [prog mode '0'/'1'] [backup '0'/'1'] then raw+1 for each of the 26
 // settings (never 0), then the status message
-static char hwEscRawValue[5 + HwEsc::S_COUNT + 32];
+static char hwEscRawValue[6 + HwEsc::S_COUNT + 32];
 static stringParameter luaHwEscRaw = {
     {"ESC Raw", (crsf_value_type_e)(CRSF_INFO | CRSF_FIELD_HIDDEN)},
     hwEscRawValue
@@ -371,6 +383,7 @@ static void hwEscBuildRaw()
     *p++ = hwEscIsDirty() ? '1' : '0';
     *p++ = '0' + (out < 0 ? 0 : out + 1);
     *p++ = hwEscInProgMode() ? '1' : '0';
+    *p++ = hwEscHasBackup() ? '1' : '0';
     for (uint8_t i = 0; i < HwEsc::S_COUNT; i++)
         *p++ = (char)(hwEscGetRaw(i) + 1);
     strncpy(p, hwEscGetMessage(), sizeof(hwEscRawValue) - (p - hwEscRawValue) - 1);
@@ -786,6 +799,33 @@ void RXEndpoint::luaparamHwEscCommand(propertiesCommon *item, uint8_t arg)
   const bool isWrite = cmd == &luaHwEscWrite;
   bool started = false;
 
+  if (cmd == &luaHwEscSaveBackup || cmd == &luaHwEscLoadBackup)
+  {
+    const bool save = cmd == &luaHwEscSaveBackup;
+    if (arg == lcsClick)
+    {
+      if (save)
+        sendCommandResponse(cmd, lcsAskConfirm, hwEscHasBackup() ? "Overwrite backup?" : "Save backup?");
+      else
+        sendCommandResponse(cmd, lcsAskConfirm, "Load backup?");
+      return;
+    }
+    if (arg == lcsConfirmed)
+    {
+      if (save)
+        hwEscSaveBackup();
+      else
+        hwEscLoadBackup();
+      hwEscLoadFields();
+      hwEscResultAt = millis();
+    }
+    if (arg != lcsCancel && millis() - hwEscResultAt < 2000)
+      sendCommandResponse(cmd, lcsExecuting, hwEscGetMessage());
+    else
+      sendCommandResponse(cmd, lcsIdle, hwEscGetMessage());
+    return;
+  }
+
   if (cmd == &luaHwEscDefaults)
   {
     if (arg == lcsClick)
@@ -1011,6 +1051,12 @@ void RXEndpoint::registerParameters()
         luaparamHwEscCommand(item, arg);
     }, luaHwEscFolder.common.id);
     registerParameter(&luaHwEscDefaults, [&](propertiesCommon* item, uint8_t arg) {
+        luaparamHwEscCommand(item, arg);
+    }, luaHwEscFolder.common.id);
+    registerParameter(&luaHwEscSaveBackup, [&](propertiesCommon* item, uint8_t arg) {
+        luaparamHwEscCommand(item, arg);
+    }, luaHwEscFolder.common.id);
+    registerParameter(&luaHwEscLoadBackup, [&](propertiesCommon* item, uint8_t arg) {
         luaparamHwEscCommand(item, arg);
     }, luaHwEscFolder.common.id);
     registerParameter(&luaHwEscLastReset, nullptr, luaHwEscFolder.common.id);

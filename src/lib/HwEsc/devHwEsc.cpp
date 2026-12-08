@@ -12,6 +12,7 @@
 
 #if defined(PLATFORM_ESP8266)
 #include <Arduino.h>
+#include "elrs_eeprom.h"
 extern "C" {
 #include <user_interface.h>
 }
@@ -249,11 +250,13 @@ bool hwEscExitProgMode()
         message = "Throttle not at neutral";
         return false;
     }
+#if HWESC_SUPPORTED
     if (step == ST_BOOT_LISTEN)
     {
         HwEscWire::end();
         step = ST_IDLE;
     }
+#endif
     progMode = false;
     servoHoldOutput(escOutput, false);
     state = HWESC_IDLE;
@@ -281,6 +284,106 @@ void hwEscSetRaw(uint8_t setting, uint8_t raw)
 }
 
 bool hwEscIsDirty() { return blockValid && memcmp(block, escBlock, BLOCK_LEN) != 0; }
+
+// --- Backup: one per receiver, in the receiver's settings storage ------------
+// The receiver config uses the start of the 1 KB storage; the backup sits near
+// the end: "HWB1", 26 raw settings, checksum.
+static const uint32_t BACKUP_ADDR = 960;
+static const uint8_t BACKUP_MAGIC[4] = {'H', 'W', 'B', '1'};
+
+#if HWESC_SUPPORTED
+static ELRS_EEPROM backupStore; // same storage the receiver config uses (already started)
+
+static bool readBackup(uint8_t *values)
+{
+    uint8_t sum = 0;
+    for (uint8_t i = 0; i < 4; i++)
+        if (backupStore.ReadByte(BACKUP_ADDR + i) != BACKUP_MAGIC[i])
+            return false;
+    for (uint8_t i = 0; i < S_COUNT; i++)
+    {
+        values[i] = backupStore.ReadByte(BACKUP_ADDR + 4 + i);
+        sum += values[i];
+        if (values[i] < SETTINGS[i].rawMin || values[i] > SETTINGS[i].rawMax)
+            return false;
+    }
+    return backupStore.ReadByte(BACKUP_ADDR + 4 + S_COUNT) == (uint8_t)~sum;
+}
+#endif
+
+bool hwEscHasBackup()
+{
+#if HWESC_SUPPORTED
+    uint8_t v[S_COUNT];
+    return readBackup(v);
+#else
+    return false;
+#endif
+}
+
+bool hwEscSaveBackup()
+{
+#if HWESC_SUPPORTED
+    if (!blockValid)
+    {
+        state = HWESC_FAILED;
+        message = "Read the ESC first";
+        return false;
+    }
+    // What is on the ESC (last read/write), not unsaved edits
+    uint8_t sum = 0;
+    for (uint8_t i = 0; i < 4; i++)
+        backupStore.WriteByte(BACKUP_ADDR + i, BACKUP_MAGIC[i]);
+    for (uint8_t i = 0; i < S_COUNT; i++)
+    {
+        const uint8_t v = escBlock[SETTINGS[i].offset];
+        backupStore.WriteByte(BACKUP_ADDR + 4 + i, v);
+        sum += v;
+    }
+    backupStore.WriteByte(BACKUP_ADDR + 4 + S_COUNT, ~sum);
+    backupStore.Commit();
+    state = HWESC_DONE;
+    message = "Backup saved";
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool hwEscLoadBackup()
+{
+#if HWESC_SUPPORTED
+    uint8_t v[S_COUNT];
+    if (!blockValid)
+    {
+        state = HWESC_FAILED;
+        message = "Read the ESC first";
+        return false;
+    }
+    if (!readBackup(v))
+    {
+        state = HWESC_FAILED;
+        message = "No backup saved";
+        return false;
+    }
+    for (uint8_t i = 0; i < S_COUNT; i++)
+        block[SETTINGS[i].offset] = v[i];
+    state = HWESC_IDLE;
+    message = "Backup loaded: Write to save";
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool hwEscGetBackup(uint8_t *values)
+{
+#if HWESC_SUPPORTED
+    return readBackup(values);
+#else
+    return false;
+#endif
+}
 
 bool hwEscLoadDefaults()
 {
