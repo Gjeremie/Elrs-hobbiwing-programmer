@@ -402,15 +402,12 @@ static void hwEscLoadFields()
             ((selectionParameter *)f.param)->value = raw;
         else
             ((int8Parameter *)f.param)->properties.u.value = raw + f.shift;
-        if (valid)
-            f.param->type = (crsf_value_type_e)((uint8_t)f.param->type & ~CRSF_FIELD_HIDDEN);
-        else
-            f.param->type = (crsf_value_type_e)((uint8_t)f.param->type | CRSF_FIELD_HIDDEN);
     }
+    UNUSED(valid);
     const bool prog = hwEscInProgMode();
     luaHwEscProg.common.name = prog ? "Exit Prog Mode" : "Program ESC";
-    LUA_FIELD_VISIBLE(luaHwEscRead, prog)
-    LUA_FIELD_VISIBLE(luaHwEscWrite, valid && prog)
+    // Read/Write always visible: the radio's Lua script loads the field list once,
+    // so fields un-hidden after program mode starts would never show up
     luaHwEscLastReset.value = hwEscLastReset();
     LUA_FIELD_VISIBLE(luaHwEscLastReset, hwEscLastReset()[0] != '\0')
     luaHwEscWrite.common.name = hwEscIsDirty() ? "Write to ESC *" : "Write to ESC";

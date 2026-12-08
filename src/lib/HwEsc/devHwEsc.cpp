@@ -303,6 +303,7 @@ static bool initialize()
     pwm.val.hwEscProg = 0;
     config.SetPwmChannelRaw(escOutput, pwm.raw);
     progMode = true;
+    devicesTriggerEvent(EVENT_HWESC_JOB); // refresh the Lua fields (Program ESC -> Exit Prog Mode)
     message = "Prog mode: reading ESC...";
     escPin = servoHoldOutput(escOutput, true);
     if (escPin >= 0 && HwEscWire::begin(escPin, BOOT_BAUD))
