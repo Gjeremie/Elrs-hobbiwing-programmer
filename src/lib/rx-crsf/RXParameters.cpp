@@ -272,6 +272,12 @@ static commandParameter luaHwEscRead = {
     STR_EMPTYSPACE
 };
 
+static commandParameter luaHwEscDefaults = {
+    {"Load Defaults", CRSF_COMMAND},
+    lcsIdle, // step
+    STR_EMPTYSPACE
+};
+
 static commandParameter luaHwEscWrite = {
     {"Write to ESC", CRSF_COMMAND},
     lcsIdle, // step
@@ -780,6 +786,26 @@ void RXEndpoint::luaparamHwEscCommand(propertiesCommon *item, uint8_t arg)
   const bool isWrite = cmd == &luaHwEscWrite;
   bool started = false;
 
+  if (cmd == &luaHwEscDefaults)
+  {
+    if (arg == lcsClick)
+    {
+      sendCommandResponse(cmd, lcsAskConfirm, "Load factory defaults?");
+      return;
+    }
+    if (arg == lcsConfirmed)
+    {
+      hwEscLoadDefaults();
+      hwEscLoadFields();
+      hwEscResultAt = millis();
+    }
+    if (arg != lcsCancel && millis() - hwEscResultAt < 2000)
+      sendCommandResponse(cmd, lcsExecuting, hwEscGetMessage());
+    else
+      sendCommandResponse(cmd, lcsIdle, hwEscGetMessage());
+    return;
+  }
+
   if (cmd == &luaHwEscProg)
   {
     if (arg == lcsClick)
@@ -982,6 +1008,9 @@ void RXEndpoint::registerParameters()
       }, luaHwEscFolder.common.id);
     }
     registerParameter(&luaHwEscWrite, [&](propertiesCommon* item, uint8_t arg) {
+        luaparamHwEscCommand(item, arg);
+    }, luaHwEscFolder.common.id);
+    registerParameter(&luaHwEscDefaults, [&](propertiesCommon* item, uint8_t arg) {
         luaparamHwEscCommand(item, arg);
     }, luaHwEscFolder.common.id);
     registerParameter(&luaHwEscLastReset, nullptr, luaHwEscFolder.common.id);

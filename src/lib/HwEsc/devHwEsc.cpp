@@ -282,6 +282,21 @@ void hwEscSetRaw(uint8_t setting, uint8_t raw)
 
 bool hwEscIsDirty() { return blockValid && memcmp(block, escBlock, BLOCK_LEN) != 0; }
 
+bool hwEscLoadDefaults()
+{
+    if (!blockValid)
+    {
+        state = HWESC_FAILED;
+        message = "Read the ESC first";
+        return false;
+    }
+    for (uint8_t i = 0; i < S_COUNT; i++)
+        block[SETTINGS[i].offset] = DEFAULTS[i];
+    state = HWESC_IDLE;
+    message = "Defaults loaded: Write to save";
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // Device callbacks
 // ---------------------------------------------------------------------------

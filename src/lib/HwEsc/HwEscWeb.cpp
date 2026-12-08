@@ -33,7 +33,7 @@ small{color:#666}
  <div class="row"><label>ESC output</label><select id="out"></select></div>
  <div class="row"><label>Session code <small>(8 digits)</small></label><input id="code" maxlength="8" size="9"></div>
  <div class="row"><span id="msg">Loading...</span></div>
- <div style="padding-top:8px"><button id="rd">Read ESC</button><button id="wr" disabled>Write to ESC</button></div>
+ <div style="padding-top:8px"><button id="rd">Read ESC</button><button id="df" disabled>Load defaults</button><button id="wr" disabled>Write to ESC</button></div>
  <p><small>Switch the radio off, then power the car: the ESC must not have received throttle since power-up.</small></p>
 </div>
 <div class="card" id="set"></div>
@@ -68,6 +68,8 @@ const S=[
 ["Turbo increase",R(1,10,v=>(3*v)+" deg/0.1s").concat(["Instant"])],
 ["Turbo decrease",R(1,10,v=>(3*v)+" deg/0.1s").concat(["Instant"])]
 ];
+// Hobbywing factory defaults (raw), same order as S
+const DEF=[1,24,0,1,1,0,0,20,3,1,0,4,0,0,0,80,8,4,0,0,11,39,20,2,7,7];
 // raw value of the first entry of each list (Throttle rate and Brake rate start at 1)
 const RMIN=S.map(s=>s[2]||0);
 const $=id=>document.getElementById(id);
@@ -80,7 +82,7 @@ function show(j){
  $('msg').textContent=j.message||(j.valid?'':'Press Read ESC');busy=j.state==1;
  if($('out').options.length!=j.outputs+1){$('out').innerHTML='<option value="0">Off</option>'+R(1,j.outputs,v=>'<option value="'+v+'">Output '+v+'</option>').join('')}
  $('out').value=j.output; if(document.activeElement!=$('code'))$('code').value=j.code;
- $('rd').disabled=busy;$('wr').disabled=busy||!j.valid;
+ $('rd').disabled=busy;$('wr').disabled=busy||!j.valid;$('df').disabled=busy||!j.valid;
  if(j.valid&&(!esc||j.fresh)){esc=j.settings;S.forEach((s,i)=>{$('s'+i).value=esc[i]});mark()}
  if(busy)setTimeout(poll,300);
 }
@@ -89,6 +91,8 @@ function post(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'applic
 $('rd').onclick=()=>post('/hwesc/read','code='+$('code').value);
 $('wr').onclick=()=>{if(!confirm('Write these settings to the ESC?'))return;
  post('/hwesc/write','code='+$('code').value+'&settings='+S.map((s,i)=>$('s'+i).value).join(','))};
+$('df').onclick=()=>{if(!confirm('Load the factory defaults? They are only sent to the ESC when you press Write.'))return;
+ S.forEach((s,i)=>{$('s'+i).value=DEF[i]});mark();$('msg').textContent='Defaults loaded: press Write to save';};
 $('out').onchange=()=>post('/hwesc/output','out='+$('out').value);
 poll();
 </script></body></html>

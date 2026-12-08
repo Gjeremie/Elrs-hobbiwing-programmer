@@ -160,6 +160,13 @@ struct SettingInfo {
 };
 
 // Every setting is stored as an index or value; see the comments for meaning.
+// Factory defaults (raw), same order as Setting. Confirmed on an EZRUN Mini28
+// after a reset, and against Hobbywing's spec table.
+static const uint8_t DEFAULTS[S_COUNT] = {
+    1, 24, 0, 1, 1, 0, 0, 20, 3, 1, 0, 4, 0,  // run mode .. softening value
+    0, 0, 80, 8, 4, 0, 0, 11, 39, 20, 2, 7, 7, // softening range .. turbo decrease
+};
+
 static const SettingInfo SETTINGS[S_COUNT] = {
     {16, 0, 2, 0},    // running mode: Fwd/Br, Fwd/Rev/Br, Fwd/Rev
     {17, 0, 24, 0},   // max forward: MAX_FWD_PCT[raw]

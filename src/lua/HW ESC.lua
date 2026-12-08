@@ -6,7 +6,7 @@
 
 local RX = 0xEC        -- CRSF address of the receiver
 local ME = 0xEF        -- handset address (same as elrsV3.lua)
-local FIELDS_IN_FOLDER = 33 -- folder, output, prog, read, 26 settings, write, last reset, raw
+local FIELDS_IN_FOLDER = 34 -- folder, output, prog, read, 26 settings, write, defaults, last reset, raw
 
 local function list(...) return { ... } end
 local function range(from, to, step, fmt)
@@ -52,8 +52,8 @@ local S = {
 }
 
 -- Rows on screen: 1 = ESC Output, 2 = Program/Exit, 3 = Read, 4..29 = settings, 30 = Write
-local ROW_OUT, ROW_PROG, ROW_READ, ROW_FIRST, ROW_WRITE = 1, 2, 3, 4, #S + 4
-local RAW = 32 -- offset of the hidden ESC Raw field
+local ROW_OUT, ROW_PROG, ROW_READ, ROW_FIRST, ROW_DEFAULTS, ROW_WRITE = 1, 2, 3, 4, #S + 4, #S + 5
+local RAW = 33 -- offset of the hidden ESC Raw field
 
 local base            -- field id of the "Hobbywing ESC" folder
 local outOptions = { "Off" }
@@ -72,6 +72,7 @@ local function fieldId(row)
   if row == ROW_PROG then return base + 2 end
   if row == ROW_READ then return base + 3 end
   if row == ROW_WRITE then return base + 30 end
+  if row == ROW_DEFAULTS then return base + 31 end
   return base + 4 + (row - ROW_FIRST)
 end
 
@@ -206,7 +207,10 @@ local function startEdit()
     refreshSoon()
   elseif sel == ROW_WRITE then
     if not prog then message = "Program ESC first"; return end
-    if valid then confirm = true end
+    if valid then confirm = "write" end
+  elseif sel == ROW_DEFAULTS then
+    if not valid then message = "Read the ESC first"; return end
+    confirm = "defaults"
   elseif sel == ROW_OUT then
     editing, editVal = true, output
   elseif valid then
@@ -252,6 +256,8 @@ local function rowText(row)
     return prog and "[Exit Prog Mode]" or "[Program ESC]", ""
   elseif row == ROW_READ then
     return "[Read ESC]", ""
+  elseif row == ROW_DEFAULTS then
+    return "[Load Defaults]", ""
   elseif row == ROW_WRITE then
     return dirty and "[Write to ESC] *" or "[Write to ESC]", ""
   end
@@ -271,7 +277,8 @@ local function draw()
     return
   end
   if confirm then
-    lcd.drawText(2, 16, "Write to ESC?", 0)
+    lcd.drawText(2, 16, confirm == "write" and "Write to ESC?" or "Load factory defaults?", 0)
+    if confirm ~= "write" then lcd.drawText(2, 25, "(Write to save them)", SMLSIZE) end
     lcd.drawText(2, 32, "ENTER = yes  EXIT = no", SMLSIZE)
     return
   end
@@ -302,9 +309,14 @@ local function run(event)
   poll()
   if confirm then
     if event == EVT_VIRTUAL_ENTER then
+      if confirm == "write" then
+        write(fieldId(ROW_WRITE), 4) -- confirmed
+        escState, message = 1, "Writing..."
+      else
+        write(fieldId(ROW_DEFAULTS), 4) -- confirmed
+        message = "Loading defaults..."
+      end
       confirm = false
-      write(fieldId(ROW_WRITE), 4) -- confirmed
-      escState, message = 1, "Writing..."
       refreshSoon()
     elseif event == EVT_VIRTUAL_EXIT then
       confirm = false
