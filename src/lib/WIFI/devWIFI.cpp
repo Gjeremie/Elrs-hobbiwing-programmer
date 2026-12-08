@@ -46,6 +46,9 @@
 #include "WebContent.h"
 
 #include "config.h"
+#if defined(TARGET_RX)
+#include "HwEscWeb.h"
+#endif
 
 #if defined(RADIO_LR1121)
 #include "lr1121.h"
@@ -1299,6 +1302,9 @@ static void startServices()
   server.on("/options.json", HTTP_GET, getFile);
   server.on("/reboot", HandleReboot);
   server.on("/reset", HandleReset);
+#if defined(TARGET_RX)
+  hwEscRegisterWeb(server); // http://10.0.0.1/hwesc
+#endif
   #if defined(TARGET_RX)
     server.on("/gps", HTTP_GET, GetGpsStatus);
   #endif

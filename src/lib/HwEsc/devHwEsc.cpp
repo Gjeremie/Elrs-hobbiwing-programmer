@@ -115,7 +115,7 @@ static void sendPoll(Step next)
 static void finish(HwEscState result, const char *msg)
 {
     HwEscWire::end(); // line released: the ESC's pull-up keeps it idle
-    if (!progMode)
+    if (!progMode && connectionState != wifiUpdate)
         servoHoldOutput(escOutput, false);
     job = JOB_NONE;
     step = ST_IDLE;
@@ -174,7 +174,9 @@ static bool startJob(Job j)
         message = "Read the ESC first";
         return false;
     }
-    if (!progMode)
+    // In WiFi mode the receiver sends no pulses, so the ESC is not armed if
+    // the radio was off since power-up
+    if (!progMode && connectionState != wifiUpdate)
     {
         state = HWESC_FAILED;
         message = "Enter Prog Mode first";
@@ -205,6 +207,18 @@ const char *hwEscGetMessage() { return message; }
 bool hwEscBlockValid() { return blockValid; }
 int8_t hwEscGetOutput() { return findEscOutput(); }
 const char *hwEscSessionCode() { return sessionCode; }
+
+bool hwEscSetSessionCode(const char *code)
+{
+    if (strlen(code) != 8)
+        return false;
+    for (uint8_t i = 0; i < 8; i++)
+        if (code[i] < '0' || code[i] > '9')
+            return false;
+    memcpy(sessionCode, code, 8);
+    sessionCode[8] = '\0';
+    return true;
+}
 bool hwEscInProgMode() { return progMode; }
 
 void hwEscRequestProgMode()

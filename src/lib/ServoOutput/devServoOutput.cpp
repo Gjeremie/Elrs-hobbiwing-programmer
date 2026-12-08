@@ -266,8 +266,19 @@ void servoCurrentToFailsafeConfig()
 
 int8_t servoHoldOutput(uint8_t ch, bool hold)
 {
-    if (ch >= GPIO_PIN_PWM_OUTPUTS_COUNT || servoPins[ch] == UNDEF_PIN)
+    if (ch >= GPIO_PIN_PWM_OUTPUTS_COUNT)
         return -1;
+    if (servoPins[ch] == UNDEF_PIN)
+    {
+        // WiFi mode releases all outputs; the pin itself can still be lent out
+        if (connectionState == wifiUpdate && hold && GPIO_PIN_PWM_OUTPUTS[ch] != UNDEF_PIN)
+        {
+            heldOutputs |= 1UL << ch;
+            return GPIO_PIN_PWM_OUTPUTS[ch];
+        }
+        heldOutputs &= ~(1UL << ch);
+        return -1;
+    }
     const uint32_t bit = 1UL << ch;
     if (hold)
     {

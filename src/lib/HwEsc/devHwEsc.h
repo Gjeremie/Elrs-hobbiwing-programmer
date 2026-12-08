@@ -27,6 +27,7 @@ uint8_t hwEscGetRaw(uint8_t setting);            // HwEsc::Setting index
 void hwEscSetRaw(uint8_t setting, uint8_t raw);  // edits the local copy only
 bool hwEscIsDirty();              // local copy differs from the ESC
 const char *hwEscSessionCode();   // code used to unlock the ESC
+bool hwEscSetSessionCode(const char *code); // 8 digits
 
 // The ESC only accepts programming before it has seen a throttle signal, so
 // programming happens in "program mode": requested here, it starts at the next
