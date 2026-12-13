@@ -1,66 +1,155 @@
-![Banner](https://github.com/ExpressLRS/ExpressLRS-Hardware/blob/master/img/banner.png?raw=true)
+# ExpressLRS + Hobbywing ESC programming
 
-<center>
+A fork of [ExpressLRS](https://github.com/ExpressLRS/ExpressLRS) that lets you
+**read and change a Hobbywing ESC's settings from your radio**. The receiver talks
+to the ESC over the same wire it already uses for throttle, so you don't need the
+LCD Program Box, a PC or extra wiring.
 
-[![Release](https://img.shields.io/github/v/release/ExpressLRS/ExpressLRS?style=flat-square)](https://github.com/ExpressLRS/ExpressLRS/releases)
-[![Build Status](https://img.shields.io/github/actions/workflow/status/ExpressLRS/ExpressLRS/build.yml?logo=github&style=flat-square)](https://github.com/ExpressLRS/ExpressLRS/actions)
-[![License](https://img.shields.io/github/license/ExpressLRS/ExpressLRS?style=flat-square)](https://github.com/ExpressLRS/ExpressLRS/blob/master/LICENSE)
-[![Stars](https://img.shields.io/github/stars/ExpressLRS/ExpressLRS?style=flat-square)](https://github.com/ExpressLRS/ExpressLRS/stargazers)
-[![Chat](https://img.shields.io/discord/596350022191415318?color=%235865F2&logo=discord&logoColor=%23FFFFFF&style=flat-square)](https://discord.gg/expresslrs)
+You can program the ESC in three ways:
+- the **HW ESC** tool script on the radio: all settings on one screen, the fastest;
+- the normal **ExpressLRS Lua** script → *Hobbywing ESC* folder;
+- the receiver's **WiFi page** at `http://10.0.0.1/hwesc`.
 
-</center>
+It also adds a **Futaba SR (Super Response)** output option.
 
-**ExpressLRS** is developed and maintained by **ExpressLRS LLC** and its passionate open source community, working together to advance reliable, high-performance radio control technology.
+> Not affiliated with Hobbywing or the ExpressLRS team. Use at your own risk.
+> Keep a stock firmware file for your receiver so you can always flash back.
 
-## Support ExpressLRS
-You can support ExpressLRS by contributing code, testing new features, sharing your ideas, or helping others get started. We are exceptionally grateful for those who donate their time to our passion.
+How the ESC protocol works is explained in the companion repo
+**[hobbywing-esc-programmer](https://github.com/tegots123/hobbywing-esc-programmer)**.
 
-If you don't have time to lend a hand in that way but still want to have an impact, consider donating. Donations are used for infrastructure costs and to buy test equipment needed to further the project and make it securely accessible. ExpressLRS accepts donations through Open Collective, which provides recognition of donors and transparency on how that support is utilized.
+---
 
-[![Open Collective backers](https://img.shields.io/opencollective/backers/expresslrs?label=Open%20Collective%20backers&style=flat-square)](https://opencollective.com/expresslrs)
+## What you need
 
-We appreciate all forms of contribution and hope you will join us on Discord!
+| | Requirement |
+|---|---|
+| **ESC** | Hobbywing EZRUN Mini28. Developed and tested on FW 01-00.2.12, HW4105SD_V1.1. Other ESCs that use the same LCD box protocol may work but are untested. |
+| **Receiver** | An **ExpressLRS 2.4 GHz PWM receiver with an ESP8285/ESP8266 chip**. Tested: **RadioMaster ER3C-i**. Same target, expected to work: **HappyModel EPW6**. ESP32-based receivers compile, but the ESC feature is disabled on them. |
+| **Radio** | EdgeTX radio with an ExpressLRS **4.x** TX module (developed on a RadioMaster MT12). The fork is based on ExpressLRS master (4.x), so the TX must be on a compatible version. |
+| **Build PC** | ExpressLRS Configurator (simplest) or VS Code + PlatformIO |
 
-## Website
-For general information on the project please refer to our guides on the [website](https://www.expresslrs.org/), and our [FAQ](https://www.expresslrs.org/faq/)
+Why ESP8285? The ESC must be talked to at 115200 baud on a pin that normally
+outputs PWM. The code drives the pin **open-drain** and bit-bangs the serial data
+with precise timing on the ESP8266 core. It hasn't been ported to ESP32 yet.
 
-## About
+## Wiring
 
-ExpressLRS is an open source Radio Link for Radio Control applications. Designed to be the best FPV Racing link, it is based on the fantastic Semtech **SX127x**/**SX1280** LoRa hardware combined with an Espressif or STM32 Processor. Using LoRa modulation as well as reduced packet size it achieves best in class range and latency. It achieves this using a highly optimized over-the-air packet structure, giving simultaneous range and latency advantages. It supports both 900 MHz and 2.4 GHz links, each with their own benefits. 900 MHz supports a maximum of 200 Hz packet rate, with higher penetration. 2.4 GHz supports a blistering fast 1000 Hz on [EdgeTX](http://edgetx.org/). With hundreds of different hardware targets from a wide range of hardware manufacturers, the choice of hardware is constantly growing, with different hardware suited to different requirements.
+**None.** The ESC signal wire stays on a receiver output as usual. The ESC's
+red wire powers the receiver as usual.
 
-## Configurator
-To configure your ExpressLRS hardware, the ExpressLRS Configurator can be used, which is found here:
+On the ER3C-i the outputs are CH1 = GPIO0, CH2 = GPIO1, CH3 = GPIO3. GPIO3 (output 3)
+is best for the ESC, because replies are received by the UART hardware there. Map
+your throttle channel to that output in *Output Mapping*.
 
-https://github.com/ExpressLRS/ExpressLRS-Configurator/releases/
+## Use
 
-## Community
-We have both a [Discord Server](https://discord.gg/expresslrs) and [Facebook Group](https://www.facebook.com/groups/636441730280366), which have great support for new users and constant ongoing development discussion
+A Hobbywing ESC only accepts programming **before it has seen a throttle signal**.
+So programming happens in **program mode**:
 
-## Features
+1. Open **SYS → Tools → HW ESC** (or *ExpressLRS → Hobbywing ESC*) and set
+   **ESC Output** to the output your ESC is on.
+2. Run **Program ESC**, then **power-cycle the car**.
+3. The receiver starts with that output silent, so the ESC can't arm and the car
+   can't drive. The receiver catches the ESC's start-up code, connects and reads
+   the settings. The screen shows **Read OK**.
+4. Change settings, then run **Write to ESC** (it asks for confirmation). The ESC
+   answers with what it stored, and the receiver checks it.
+5. Run **Exit Prog Mode** with the throttle at neutral, or just power-cycle. The ESC
+   gets throttle back and arms normally.
 
-ExpressLRS has the following features:
+Program mode lasts for one power-up only. A normal power-up never touches the ESC
+line.
 
-- Up to 1000 Hz Packet Rate
-- Telemetry (Betaflight Lua Compatibility)
-- Wifi Updates
-- Bluetooth or WiFi Sim Joystick
-- Oled & TFT Displays
-- 2.4 GHz, 900 MHz, and Dual-Band RC Link
-- SMD Antenna - allows for easier installation into micros
-- Supported receiver protocols: CRSF, SBUS, SUMD, HoTT Telemetry, Scorpion Telemetry, MAVLink, and PWM
-- VTX and VRX Frequency adjustments from the Lua, including SmartAudio and Tramp support
-- Bind Phrases - no need for button binding
+Extra commands:
+- **Load Defaults:** puts Hobbywing's factory values into the editor. Then run Write.
+- **Save Backup / Load Backup:** keeps one copy of the ESC settings in the
+  receiver, so you can go back to a known setup.
+- **Reset / Last Reset:** if the receiver ever crashes, this line shows where it
+  crashed. Useful for bug reports.
 
-with many more features on the way!
+### HW ESC tool script
 
-## Supported Hardware
+Copy `src/lua/HW ESC.lua` to the radio's SD card in `/SCRIPTS/TOOLS/`. Run it from
+**SYS → Tools → HW ESC**.
+- Scroll to move. **ENTER** edits a value, ENTER again keeps it, **EXIT** cancels.
+- Buttons: **[Program ESC] [Exit Prog Mode] [Read ESC] [Write to ESC]**.
 
-ExpressLRS currently supports hardware from a wide range of manufacturers. In principle, the targets listed in the [ExpressLRS Configurator](https://github.com/ExpressLRS/ExpressLRS-Configurator/releases/) are tested and supported hardware.
+It loads every setting in one request through a hidden receiver field called
+*ESC Raw*. That's why it's much faster than the normal ELRS menu.
 
-See [Hardware Selection](https://www.expresslrs.org/hardware/hardware-selection/) for guidance. We do not manufacture any of our hardware, so we can only provide limited support for faulty hardware.
+### WiFi page
 
-## Developers
+Put the receiver in WiFi mode (ELRS Lua → *Other Devices* → receiver → *WiFi*, or
+wait for its auto-WiFi). Join the `ExpressLRS RX` network and open
+`http://10.0.0.1/hwesc`. Use the same program-mode steps.
 
-If you are a developer and would like to contribute to the project, feel free to join the [discord](https://discord.gg/expresslrs) and chat about bugs and issues. You can also look for issues at the [GitHub Issue Tracker](https://github.com/ExpressLRS/ExpressLRS/issues). The best thing to do is to submit a Pull Request to the GitHub Repository.
+### Futaba SR output
 
-![](https://github.com/ExpressLRS/ExpressLRS-Hardware/blob/master/img/community.png?raw=true)
+*Output Mapping* → an output → **Futaba SR: On**. That output then sends 1200 µs
+frames (833 Hz) with Futaba's half-width pulses (neutral 760 µs, range 504–1016 µs).
+Use this **only** with SR-capable Futaba servos. A normal servo or an ESC on SR can
+overheat.
+
+### Tips
+- When any receiver setting is saved, ELRS briefly goes to failsafe. If your
+  throttle output's failsafe is the default 1500 µs, the car may twitch. Set the
+  throttle output's failsafe to **No Pulses**.
+- Edit *Output Mapping* on the WiFi page. The radio Lua loads its field list once,
+  so it can show stale values after you change things.
+
+---
+
+## How the firmware works
+
+| Path | What it does |
+|---|---|
+| `src/lib/HwEsc/HwEscProtocol.h` | Frames, CRC-16/MODBUS, the 48-byte settings map, connect sequence constants |
+| `src/lib/HwEsc/HwEscWire.*` | Half-duplex serial on a PWM pin. TX is bit-banged **open-drain** (pull low / release), one byte at a time with interrupts off for ~90 µs only, so the radio link keeps its timing. RX uses the UART0 hardware on GPIO3, or a pin-change interrupt that reads one byte on other pins. |
+| `src/lib/HwEsc/devHwEsc.*` | ELRS "device" with a state machine: boot listen (19200 baud code) → hello → code → enter → polls → read / write / verify. Program-mode flag, backup storage, Load Defaults. |
+| `src/lib/HwEsc/HwEscWeb.*` | The `/hwesc` WiFi page (JSON API + one HTML page) |
+| `src/lib/ServoOutput/devServoOutput.*` | `servoHoldOutput()`: lends one PWM output to the ESC code (output stays silent), and the Futaba SR output mode |
+| `src/lib/CONFIG/config.*` | `hwEsc` / SR bits in the PWM output config, and `RequestCommit()` so extra data is saved by ELRS's safe commit (radio paused first) |
+| `src/lib/rx-crsf/RXParameters.cpp` | The *Hobbywing ESC* Lua folder plus the hidden *ESC Raw* field |
+| `src/lua/HW ESC.lua` | The radio tool script |
+| `src/lib/HWTIMER/ESP8266_hwTimer.cpp` | Fix: never schedule a timer in the past. Bit-banging could delay the timer interrupt. |
+
+Flow in program mode:
+
+```
+power-up ── output held silent ── listen 19200 baud for "NNNNNNNN    "
+        └─ 115200: hello → poll → code+poll → enter+poll → poll… → ESC answers
+        └─ read 0x3538 → Lua shows settings
+Write:  write 48 bytes (fn 0x17) → compare read-back → "Write OK"
+```
+
+## Build your own firmware
+
+See **[BUILD.md](BUILD.md)**. In short:
+
+1. Download this repo (green **Code → Download ZIP**, or `git clone`). Unzip it to a
+   path **without spaces**.
+2. In **ExpressLRS Configurator**, choose **Local** as the source and point it at
+   the folder that contains `src`.
+3. Pick your receiver, for example *RadioMaster ER3C-i 2.4GHz PWM RX*, and set
+   **your binding phrase**.
+4. Choose **WiFi** or **UART** as the flashing method → **Build & Flash**.
+
+## Versions
+
+| Tag | Changes |
+|---|---|
+| `hobbywing-esc-v1` | ESC read/write in the ELRS Lua menu, program mode, HW ESC tool script, Futaba SR output |
+| `v1.1` | Timer fix (no more crashes), commands always visible in the Lua menu |
+| `v1.2` | WiFi page `/hwesc` |
+| `v1.3` | Load Defaults |
+| `v1.4` | Save/Load Backup |
+| `v1.5` | Save Backup uses ELRS's safe commit (in v1.4 it could reset the receiver config) |
+
+**Use v1.5.** v1.4's Save Backup could corrupt the receiver config and reset the
+output mapping.
+
+## Licence
+
+GPL-3.0, same as ExpressLRS. The original ExpressLRS README is in
+`README.ExpressLRS.md`.
