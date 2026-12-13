@@ -1162,6 +1162,14 @@ RxConfig::GetPowerOnCounter() const
 }
 #endif
 
+void
+RxConfig::RequestCommit()
+{
+    // Any non-zero flag makes CheckConfigChangePending() do a safe commit, which
+    // writes the whole EEPROM buffer (including ESC backup / PN servo data)
+    m_modified |= EVENT_CONFIG_FAN_CHANGED;
+}
+
 uint32_t
 RxConfig::Commit()
 {

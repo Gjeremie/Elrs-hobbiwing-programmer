@@ -341,7 +341,7 @@ bool hwEscSaveBackup()
         sum += v;
     }
     backupStore.WriteByte(BACKUP_ADDR + 4 + S_COUNT, ~sum);
-    backupStore.Commit();
+    config.RequestCommit(); // saved by the receiver's safe commit (radio paused), not here
     state = HWESC_DONE;
     message = "Backup saved";
     return true;

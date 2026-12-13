@@ -291,6 +291,10 @@ public:
     uint8_t GetAntennaMode() const { return m_config.antennaMode; }
     uint8_t GetAntennaGroup() const { return m_config.antennaGroup; }
     bool     IsModified() const { return m_modified != 0; }
+    // Extra data written straight into the EEPROM buffer (ESC backup, PN servo
+    // settings) is saved by the next normal, safe commit (radio paused first).
+    // Never call ELRS_EEPROM::Commit() directly while the link is running.
+    void     RequestCommit();
     const rx_config_pwm_t *GetPwmChannel(uint8_t ch) const { return &m_config.pwmChannels[ch]; }
     bool GetForceTlmOff() const { return m_config.forceTlmOff; }
     uint8_t GetRateInitialIdx() const { return m_config.rateInitialIdx; }
